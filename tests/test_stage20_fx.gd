@@ -1,11 +1,11 @@
 extends SceneTree
 ## 第20段: DM 演出拡張 (FX) の PCS 対応。
-## - 動作 60〜68 (NEO 拡張 + 演出) が DD_PARAMS / DD_NAMES に登録
+## - 動作 60〜70 (NEO 拡張 + 演出) が DD_PARAMS / DD_NAMES に登録
 ##   され、引用符つき引数が動作パラメータとして分解・再構築できる
 ## - :A チェーン本文タイプ z (tail_kind 3) の認識と往復
 ## - FX 行を含む phi.swt の無編集保存がバイト同一、編集保存では
 ##   意図した行だけが変わる
-## - 69 は予約番号として未登録 (AI 取り込み検証で弾かれる)
+## - 71 は予約番号として未登録 (AI 取り込み検証で弾かれる)
 ## - 作例ライブラリの伏せで FX の表示文字列が残らない
 
 var _checks := 0
@@ -30,11 +30,12 @@ func _initialize() -> void:
 
 func _run() -> void:
 	Cp932.ensure_loaded()
-	# --- 動作 60〜68: 引数がアトムとして分解され、往復する ---
+	# --- 動作 60〜70: 引数がアトムとして分解され、往復する ---
 	var fx_args := {
 		60: "\"カテゴリ名\"", 61: "\"カテゴリ名\"", 62: "\"program_name\"",
 		63: "\"C 200 4000 第四章\"", 64: "\"80 3000 1\"", 65: "\"C on\"",
 		66: "\"M crest 5000\"", 67: "\"6 800\"", 68: "\"1500\"",
+		69: "\"bell 3 500\"", 70: "\"off\"",
 	}
 	for dd in fx_args:
 		var line := ":S 010 010 06 00 0000 010 010 %02d %s" % [dd, fx_args[dd]]
@@ -49,11 +50,11 @@ func _run() -> void:
 		_check(HelpTexts.DD_NAMES.has(dd), "dd %d has a name" % dd)
 		var v := SwtAi.validate_lines(line, Vector2i(1000, 1000))
 		_check((v["ok"] as Array).size() == 1, "dd %d validates" % dd)
-	# --- 69 は予約: 名前が無く、検証で弾かれる ---
-	_check(not HelpTexts.DD_NAMES.has(69), "dd 69 stays reserved")
-	var v69 := SwtAi.validate_lines(
-			":S 010 010 06 00 0000 010 010 69 \"1500\"", Vector2i(1000, 1000))
-	_check((v69["ok"] as Array).is_empty(), "dd 69 rejected by validate")
+	# --- 71 は予約: 名前が無く、検証で弾かれる ---
+	_check(not HelpTexts.DD_NAMES.has(71), "dd 71 stays reserved")
+	var v71 := SwtAi.validate_lines(
+			":S 010 010 06 00 0000 010 010 71 \"1500\"", Vector2i(1000, 1000))
+	_check((v71["ok"] as Array).is_empty(), "dd 71 rejected by validate")
 	# --- 未知の動作 (99) は従来どおり tail_raw で往復する ---
 	var unk := _parse_one(":S 010 010 06 00 0000 010 010 99 \"何か\"")
 	_check(String(unk.get("kind", "")) == "S"
