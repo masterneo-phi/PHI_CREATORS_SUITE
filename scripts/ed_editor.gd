@@ -84,6 +84,7 @@ func setup(project: WorldProject) -> void:
 	_gra_left_note = Label.new()
 	_gra_left_note.add_theme_font_size_override("font_size", AppTheme.rel(_gra_left_note, 20))
 	left.add_child(_gra_left_note)
+	_gra.scan_mode = GraLibrary.ScanMode.CHARA_ONLY
 	_gra.setup_from_cfg()
 	_update_gra_left_note()
 	_list = ItemList.new()

@@ -1,11 +1,17 @@
 class_name GraLibrary
 extends RefCounted
 ## キャラグラ (BMP) の探索・読み込みを od/ed エディタで共有する。
-## 探索先: 設定フォルダ直下 + その chara* サブフォルダ + マップのチップ
-## フォルダ + その親の chara* サブフォルダ。色鍵は NeoPHI と同じ
-## (0,128,128) を透明化する。シート配置も NeoPHI と同じ
-## (96幅: 小16x2 + 大32x2、行は B/R/F/L の 32px)。
+## 探索先は scan_mode で切り替える。FULL (od 用): 設定フォルダ直下 +
+## その chara* サブフォルダ + マップのチップフォルダ + その親の
+## chara* サブフォルダ。CHARA_ONLY (ed 用): 設定フォルダ直下 + その
+## chara* サブフォルダのみ (チップフォルダは参照しない。敵の :G は
+## キャラグラだけが対象で、チップ側の名前は「見つからない」になる)。
+## 色鍵は NeoPHI と同じ (0,128,128) を透明化する。シート配置も
+## NeoPHI と同じ (96幅: 小16x2 + 大32x2、行は B/R/F/L の 32px)。
 
+enum ScanMode { FULL, CHARA_ONLY }
+
+var scan_mode: int = ScanMode.FULL
 var root := ""
 var names: Array[String] = []
 var paths := {}
@@ -37,12 +43,13 @@ func scan() -> void:
 	if root != "":
 		roots.append(root)
 		_append_chara_subdirs(roots, root)
-	var cfg := ConfigFile.new()
-	cfg.load("user://creators.cfg")
-	var chip := String(cfg.get_value("chip", "dir", ""))
-	if chip != "":
-		roots.append(chip)
-		_append_chara_subdirs(roots, chip.get_base_dir())
+	if scan_mode == ScanMode.FULL:
+		var cfg := ConfigFile.new()
+		cfg.load("user://creators.cfg")
+		var chip := String(cfg.get_value("chip", "dir", ""))
+		if chip != "":
+			roots.append(chip)
+			_append_chara_subdirs(roots, chip.get_base_dir())
 	for dir in roots:
 		_scan_dir(dir)
 	names.sort()
