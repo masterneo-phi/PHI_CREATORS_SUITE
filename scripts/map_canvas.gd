@@ -11,10 +11,19 @@ signal pick_cancelled
 signal offset_changed
 signal history_changed
 
-var dd: PhiDd
-var fd: PhiFd
+var dd: PhiDd:
+	set(value):
+		dd = value
+		invalidate_static()
+var fd: PhiFd:
+	set(value):
+		fd = value
+		invalidate_static()
 var od: PhiOd
-var chip_tex: Texture2D
+var chip_tex: Texture2D:
+	set(value):
+		chip_tex = value
+		invalidate_static()
 var show_area := false
 var show_objects := true
 ## 座標指定モード (他エディタからマップで座標を選ばせる)
@@ -36,6 +45,22 @@ var pen_area := 0
 var cell_px := 16
 var offset := Vector2.ZERO ## 左上に表示するマス (小数可)
 var selected_object := -1
+
+## 静的レイヤーキャッシュ (v0.7.3): 地形・表面・高さ・エリア・
+## ハイライト・格子を画像へ焼いておき、再描画は貼り付け+文字+動的
+## 要素だけにする。データ編集・チップ・ズーム・表示切替で無効化する。
+var _cache_tex: ImageTexture
+var _cache_region := Rect2i() ## 焼いてあるセル範囲 (size 0 = 無効)
+var _cache_cell_px := 0
+var _cache_key := ""
+var cache_builds := 0 ## 計測・テスト用カウンタ
+var _surfaces_cache: Dictionary = {}
+var _surfaces_dirty := true
+var surfaces_builds := 0 ## 計測・テスト用カウンタ
+## リサイズ/パンのデバウンス: 連続操作中はキャッシュの貼り付けだけにし、
+## 落ち着いた時点で1回だけ通常描画する。
+var _deferring := false
+var _settle_timer: Timer
 
 var _hover := Vector2i(-1, -1)
 ## Undo/Redo (第14段): 1ストローク = 押してから離すまでの変更を
@@ -77,6 +102,49 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	focus_mode = Control.FOCUS_ALL
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST # 拡大時もドットを保つ
+	_settle_timer = Timer.new()
+	_settle_timer.one_shot = true
+	_settle_timer.wait_time = 0.12
+	_settle_timer.timeout.connect(_on_settle)
+	add_child(_settle_timer)
+	resized.connect(_on_resized)
+
+
+## リサイズ開始/継続: 収束タイマを張り直し、その間は軽い描画にする。
+func _on_resized() -> void:
+	_note_interaction()
+
+
+## パンやリサイズの連続操作を記録し、収束までの再描画を軽くする。
+func _note_interaction() -> void:
+	_deferring = true
+	if _settle_timer != null:
+		_settle_timer.start()
+
+
+## 連続操作が落ち着いた: 通常描画を1回だけ行う。
+func _on_settle() -> void:
+	_deferring = false
+	queue_redraw()
+
+
+## 静的レイヤーと表面辞書を無効化する (データ編集・読込・チップ変更時)。
+func invalidate_static() -> void:
+	_cache_region = Rect2i()
+	_surfaces_dirty = true
+
+
+## 表面 (:T) 辞書。キャッシュし、:T が変わるまで作り直さない。
+func _surfaces() -> Dictionary:
+	if _surfaces_dirty:
+		surfaces_builds += 1
+		_surfaces_cache = {}
+		if dd != null and dd.tail != null:
+			for t in dd.t_records():
+				_surfaces_cache[Vector2i(int(t["x"]), int(t["y"]))] \
+						= String(t["pair"])
+		_surfaces_dirty = false
+	return _surfaces_cache
 
 
 func cell_at_pos(p: Vector2) -> Vector2i:
@@ -108,14 +176,270 @@ func _draw() -> void:
 	var extent := Rect2(Vector2(-offset.x, -offset.y) * cell_px,
 			Vector2(dd.size_x, dd.size_y) * cell_px)
 	draw_rect(extent, Color(0.9, 0.9, 0.95, 0.85), false, 2.5)
+	var vr := _visible_range()
+	if vr.size.x <= 0 or vr.size.y <= 0:
+		_draw_overlays(vr, font)
+		return
+	if _painting:
+		# ペイント中は従来どおり直接描く (キャッシュはストローク後に焼く)
+		_draw_cells_direct(vr, font)
+	elif _deferring and _cache_tex != null:
+		# リサイズ/パンの連続中: キャッシュの貼り付けだけ (収束時に通常描画)
+		_blit_cache()
+	else:
+		if not _cache_valid_for(vr):
+			_build_static_cache(vr)
+		_blit_cache()
+		_draw_labels(vr, font)
+	_draw_overlays(vr, font)
+
+
+## 現在の表示セル範囲 (従来 _draw の x0..y1 と同じ定義)。
+func _visible_range() -> Rect2i:
 	var x0 := maxi(0, floori(offset.x))
 	var y0 := maxi(0, floori(offset.y))
 	var x1 := mini(dd.size_x - 1, x0 + ceili(size.x / cell_px) + 1)
 	var y1 := mini(dd.size_y - 1, y0 + ceili(size.y / cell_px) + 1)
-	var surfaces := {}
-	if dd.tail != null:
-		for t in dd.t_records():
-			surfaces[Vector2i(int(t["x"]), int(t["y"]))] = String(t["pair"])
+	return Rect2i(x0, y0, x1 - x0 + 1, y1 - y0 + 1)
+
+
+## キャッシュの依存キー (データ/チップ/表示フラグの同一性)。
+func _current_key() -> String:
+	return "%d|%d|%d|%s|%d" % [
+		dd.get_instance_id() if dd != null else 0,
+		fd.get_instance_id() if fd != null else 0,
+		chip_tex.get_instance_id() if chip_tex != null else 0,
+		show_area, highlight_area]
+
+
+func _cache_valid_for(vr: Rect2i) -> bool:
+	if _cache_tex == null or _cache_region.size.x <= 0:
+		return false
+	if _cache_cell_px != cell_px or _cache_key != _current_key():
+		return false
+	return vr.position.x >= _cache_region.position.x \
+			and vr.position.y >= _cache_region.position.y \
+			and vr.end.x <= _cache_region.end.x \
+			and vr.end.y <= _cache_region.end.y
+
+
+## 焼く範囲: 表示範囲 + 周囲マージン (約512px分)。画像が巨大に
+## ならないよう総画素数でマージンを絞る。
+func _cache_region_for(need: Rect2i) -> Rect2i:
+	var bounds := Rect2i(0, 0, dd.size_x, dd.size_y)
+	var margin := clampi(ceili(512.0 / float(cell_px)), 2, 96)
+	var region := need.grow(margin).intersection(bounds)
+	while margin > 0 and region.size.x * cell_px * region.size.y * cell_px \
+			> 24000000:
+		margin = margin * 3 / 4
+		region = need.grow(margin).intersection(bounds)
+	return region
+
+
+## 静的レイヤーを画像へ焼く。従来 _draw のセル描画と同じ順序・合成で
+## 地形→屋根→表面枠→高さ→エリア→ハイライト→格子 を重ねる。
+## 文字 (ペア/段数/エリアコード) だけは焼かず _draw_labels で描く。
+func _build_static_cache(need: Rect2i) -> void:
+	cache_builds += 1
+	var region := _cache_region_for(need)
+	var img := Image.create_empty(region.size.x * cell_px,
+			region.size.y * cell_px, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var surfaces := _surfaces()
+	var chip_img: Image = null
+	if chip_tex != null:
+		var raw := chip_tex.get_image()
+		if raw != null:
+			chip_img = raw.duplicate()
+			chip_img.convert(Image.FORMAT_RGBA8)
+			chip_img.resize(16 * cell_px, 3 * cell_px,
+					Image.INTERPOLATE_NEAREST)
+	var tiles := _make_bake_tiles()
+	for cy in range(region.position.y, region.end.y):
+		for cx in range(region.position.x, region.end.x):
+			_bake_cell(img, chip_img, tiles, surfaces, cx, cy,
+					(cx - region.position.x) * cell_px,
+					(cy - region.position.y) * cell_px)
+	if _cache_tex != null and _cache_tex.get_width() == img.get_width() \
+			and _cache_tex.get_height() == img.get_height():
+		_cache_tex.update(img)
+	else:
+		_cache_tex = ImageTexture.create_from_image(img)
+	_cache_region = region
+	_cache_cell_px = cell_px
+	_cache_key = _current_key()
+
+
+## 焼き付け用タイル (単色 Image 群)。solid は色ごとに遅延生成する。
+func _make_bake_tiles() -> Dictionary:
+	var disc := Image.create_empty(7, 7, false, Image.FORMAT_RGBA8)
+	disc.fill(Color(0, 0, 0, 0))
+	for y in 7:
+		for x in 7:
+			var dx := x - 3
+			var dy := y - 3
+			if dx * dx + dy * dy <= 9:
+				disc.set_pixel(x, y, Color(1, 0.9, 0.3, 0.95))
+	var grid_h := Image.create_empty(cell_px, 1, false, Image.FORMAT_RGBA8)
+	grid_h.fill(Color(0, 0, 0, 0.18))
+	var grid_v := Image.create_empty(1, cell_px, false, Image.FORMAT_RGBA8)
+	grid_v.fill(Color(0, 0, 0, 0.18))
+	var surf_h := Image.create_empty(cell_px, 1, false, Image.FORMAT_RGBA8)
+	surf_h.fill(Color(0.2, 0.9, 0.9))
+	var surf_v := Image.create_empty(1, cell_px, false, Image.FORMAT_RGBA8)
+	surf_v.fill(Color(0.2, 0.9, 0.9))
+	var hl_h := Image.create_empty(cell_px, 1, false, Image.FORMAT_RGBA8)
+	hl_h.fill(Color(1.0, 0.9, 0.2, 0.9))
+	var hl_v := Image.create_empty(1, cell_px, false, Image.FORMAT_RGBA8)
+	hl_v.fill(Color(1.0, 0.9, 0.2, 0.9))
+	return {"disc": disc, "grid_h": grid_h, "grid_v": grid_v,
+		"surf_h": surf_h, "surf_v": surf_v, "hl_h": hl_h, "hl_v": hl_v,
+		"solid": {}}
+
+
+func _solid_tile(tiles: Dictionary, col: Color) -> Image:
+	var solids: Dictionary = tiles["solid"]
+	if not solids.has(col):
+		var t := Image.create_empty(cell_px, cell_px, false,
+				Image.FORMAT_RGBA8)
+		t.fill(col)
+		solids[col] = t
+	return solids[col]
+
+
+## 画像端で切りながら blend する (チップの上方向のはみ出し用)。
+func _blend_clipped(img: Image, src_img: Image, src: Rect2i,
+		dst_pos: Vector2i) -> void:
+	var d := Rect2i(dst_pos, src.size)
+	var clipped := d.intersection(Rect2i(Vector2i.ZERO, img.get_size()))
+	if clipped.size.x <= 0 or clipped.size.y <= 0:
+		return
+	img.blend_rect(src_img,
+			Rect2i(src.position + (clipped.position - dst_pos),
+					clipped.size),
+			clipped.position)
+
+
+## 枠線を Image へ stamp する (x, y, sz の正方形に rings 本の輪)。
+func _stamp_outline(img: Image, ht: Image, vt: Image, x: int, y: int,
+		sz: int, rings: int) -> void:
+	for r in rings:
+		var ix := x + r
+		var iy := y + r
+		var isz := sz - r * 2
+		if isz <= 0:
+			return
+		img.blend_rect(ht, Rect2i(0, 0, isz, 1), Vector2i(ix, iy))
+		img.blend_rect(ht, Rect2i(0, 0, isz, 1),
+				Vector2i(ix, iy + isz - 1))
+		img.blend_rect(vt, Rect2i(0, 0, 1, isz), Vector2i(ix, iy))
+		img.blend_rect(vt, Rect2i(0, 0, 1, isz),
+				Vector2i(ix + isz - 1, iy))
+
+
+func _bake_cell(img: Image, chip_img: Image, tiles: Dictionary,
+		surfaces: Dictionary, cx: int, cy: int, px: int, py: int) -> void:
+	var code := dd.code_at(cx, cy)
+	if chip_img != null:
+		var disp := String(PhiDd.CODE_TO_DISP.get(code, " "))
+		var byte := disp.unicode_at(0) if disp != "" else 0x20
+		var indices: Array = CHIP_BYTE_TO_INDEX.get(byte, [0])
+		var half := int(0.5 * cell_px)
+		var full_h := int(1.5 * cell_px)
+		for k in indices.size():
+			var idx := int(indices[k])
+			var src := Rect2i((idx % 16) * cell_px, (idx / 16) * full_h,
+					cell_px, full_h)
+			if k == 0:
+				src.position.y += half
+				src.size.y = cell_px
+				_blend_clipped(img, chip_img, src, Vector2i(px, py))
+			else:
+				_blend_clipped(img, chip_img, src,
+						Vector2i(px, py - half))
+	else:
+		img.fill_rect(Rect2i(px, py, cell_px, cell_px),
+				FALLBACK_COLORS.get(code, Color(0.3, 0.3, 0.3)))
+	if dd.roof_at(cx, cy):
+		img.blend_rect(tiles["disc"], Rect2i(0, 0, 7, 7),
+				Vector2i(px + cell_px - 7, py + 1))
+	if surfaces.has(Vector2i(cx, cy)):
+		_stamp_outline(img, tiles["surf_h"], tiles["surf_v"],
+				px + 1, py + 1, cell_px - 2, 2)
+	var h := dd.height_at(cx, cy)
+	if h != 0:
+		var tint := Color(1, 1, 1, 0.13 * h) if h > 0 \
+				else Color(0, 0, 0, 0.30)
+		img.blend_rect(_solid_tile(tiles, tint),
+				Rect2i(0, 0, cell_px, cell_px), Vector2i(px, py))
+	if show_area and fd != null:
+		var ac := fd.code_at(cx, cy)
+		var col := Color.from_hsv(fmod(ac * 0.618, 1.0), 0.55, 0.9, 0.35)
+		img.blend_rect(_solid_tile(tiles, col),
+				Rect2i(0, 0, cell_px, cell_px), Vector2i(px, py))
+	if highlight_area >= 0 and fd != null \
+			and fd.code_at(cx, cy) == highlight_area:
+		img.blend_rect(_solid_tile(tiles, Color(1.0, 0.95, 0.35, 0.38)),
+				Rect2i(0, 0, cell_px, cell_px), Vector2i(px, py))
+		_stamp_outline(img, tiles["hl_h"], tiles["hl_v"], px, py,
+				cell_px, 2)
+	img.blend_rect(tiles["grid_h"], Rect2i(0, 0, cell_px, 1),
+			Vector2i(px, py))
+	img.blend_rect(tiles["grid_h"], Rect2i(0, 0, cell_px, 1),
+			Vector2i(px, py + cell_px - 1))
+	img.blend_rect(tiles["grid_v"], Rect2i(0, 0, 1, cell_px),
+			Vector2i(px, py))
+	img.blend_rect(tiles["grid_v"], Rect2i(0, 0, 1, cell_px),
+			Vector2i(px + cell_px - 1, py))
+
+
+## キャッシュを現在の offset/cell_px で貼る。
+func _blit_cache() -> void:
+	if _cache_tex == null or _cache_cell_px != cell_px:
+		return
+	var dst := Rect2((Vector2(_cache_region.position) - offset) * cell_px,
+			Vector2(_cache_region.size) * cell_px)
+	draw_texture_rect_region(_cache_tex, dst,
+			Rect2(Vector2.ZERO, _cache_region.size * _cache_cell_px))
+
+
+## 焼けない文字だけを描く (フォールバックのペア文字・段数・エリアコード)。
+## 従来 _draw と同じ位置・順序 (ペア→段数→エリア)。
+func _draw_labels(vr: Rect2i, font: Font) -> void:
+	if cell_px < 16:
+		return
+	var pair_mode := chip_tex == null
+	var area_mode := show_area and fd != null
+	for cy in range(vr.position.y, vr.end.y):
+		for cx in range(vr.position.x, vr.end.x):
+			var rect := _cell_rect(cx, cy)
+			if pair_mode:
+				var pair := String(PhiDd.CODE_TO_PAIR.get(
+						dd.code_at(cx, cy), "  "))
+				draw_string(font, rect.position + Vector2(3, cell_px - 4),
+						pair, HORIZONTAL_ALIGNMENT_LEFT, -1, 12,
+						Color(1, 1, 1, 0.75))
+			var h := dd.height_at(cx, cy)
+			if h != 0:
+				var label := "+%d" % h if h > 0 else "-1"
+				var col := Color(1, 1, 0.85, 0.95) if h > 0 \
+						else Color(0.65, 0.9, 1, 0.95)
+				draw_string(font, rect.position + Vector2(2, 11), label,
+						HORIZONTAL_ALIGNMENT_LEFT, -1, 10, col)
+			if area_mode:
+				draw_string(font, rect.position + Vector2(2, 13),
+						"%02x" % fd.code_at(cx, cy),
+						HORIZONTAL_ALIGNMENT_LEFT, -1, 11,
+						Color(1, 1, 1, 0.9))
+
+
+## 従来 _draw のセル描画そのまま (ペイント中の直接描画用)。
+func _draw_cells_direct(vr: Rect2i, font: Font) -> void:
+	var x0 := vr.position.x
+	var y0 := vr.position.y
+	var x1 := vr.end.x - 1
+	var y1 := vr.end.y - 1
+	var surfaces := _surfaces()
 	for cy in range(y0, y1 + 1):
 		for cx in range(x0, x1 + 1):
 			var rect := _cell_rect(cx, cy)
@@ -141,6 +465,12 @@ func _draw() -> void:
 				draw_rect(rect, Color(1.0, 0.95, 0.35, 0.38))
 				draw_rect(rect, Color(1.0, 0.9, 0.2, 0.9), false, 1.5)
 			draw_rect(rect, Color(0, 0, 0, 0.18), false, 1.0)
+## 動的要素 (オブジェクト・マーカー・ホバー)。静的層の上に描く。
+func _draw_overlays(vr: Rect2i, font: Font) -> void:
+	var x0 := vr.position.x
+	var y0 := vr.position.y
+	var x1 := vr.end.x - 1
+	var y1 := vr.end.y - 1
 	if show_objects and od != null:
 		for i in od.records.size():
 			var rec := od.records[i]
@@ -303,6 +633,7 @@ func _gui_input(event: InputEvent) -> void:
 		if _panning:
 			offset = _offset_start - (mm.position - _pan_start) / cell_px
 			clamp_offset()
+			_note_interaction() # 連続パン中は軽い描画、収束時に通常描画
 			offset_changed.emit()
 			queue_redraw()
 			return
@@ -358,6 +689,8 @@ func _apply(c: Vector2i) -> void:
 				var f: Dictionary = od.records[idx]["fields"]
 				_record("o:%d" % idx, [int(f["x"]), int(f["y"])])
 			object_picked.emit(idx)
+	if mode in ["terrain", "fill", "area", "surface", "height"]:
+		invalidate_static() # dd/fd/:T が変わったので静的層を作り直す
 	painted.emit()
 	queue_redraw()
 
@@ -530,6 +863,7 @@ func undo() -> void:
 	for key in entry.keys():
 		_apply_key(key, entry[key]["old"])
 	_redo_stack.append(entry)
+	invalidate_static()
 	history_changed.emit()
 	painted.emit()
 	queue_redraw()
@@ -542,6 +876,7 @@ func redo() -> void:
 	for key in entry.keys():
 		_apply_key(key, entry[key]["new"])
 	_undo_stack.append(entry)
+	invalidate_static()
 	history_changed.emit()
 	painted.emit()
 	queue_redraw()
