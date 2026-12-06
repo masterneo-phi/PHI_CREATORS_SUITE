@@ -7,7 +7,10 @@ extends RefCounted
 ## アトム (引用符つき文字列 or 空白区切りトークン) に分解して保持し、
 ## 未知・解釈不能な部分は tail_raw に原文のまま残す。未編集行は
 ## PhiRawLines がバイトを保証するので、ここでの分解は編集 UI の
-## ためのもので、往復の安全は土台が担う。
+## ためのもので、往復の安全は土台が担う。原文欄で編集した行は
+## fields.raw_text に編集文字列そのものを保持し、種別変換を含め
+## 保存時にその文字列を書く。フォーム編集 (touch) では raw_text を
+## 外し、分解済みフィールドから再生成する。
 
 var raw_lines: PhiRawLines
 var records: Array[Dictionary] = []
@@ -74,11 +77,38 @@ static func load_file(path: String) -> PhiSwt:
 func serialize() -> PackedByteArray:
 	for i in records.size():
 		if bool(records[i].get("modified", false)):
-			raw_lines.set_line_text(i, build_line(records[i]))
+			var rec: Dictionary = records[i]
+			var built := build_line(rec)
+			var fields: Dictionary = rec.get("fields", {})
+			# 明示的に空行へ編集した場合 (raw_text="") は空行として
+			# 書く。一方、原文を持たない raw 等が modified になっても
+			# 元の行を消さないよう、その場合は未編集バイトを残す。
+			if built != "" or fields.has("raw_text") \
+					or raw_lines.line_text(i) == "":
+				raw_lines.set_line_text(i, built)
 	return raw_lines.to_bytes()
 
 
 func touch(rec: Dictionary) -> void:
+	# フォーム編集では原文欄の文字列より分解済みフィールドを優先する。
+	# raw / S_partial にはフォームが無いため、原文を外して行を
+	# 空にしない。
+	if String(rec.get("kind", "")) in ["S", "A", "M"]:
+		var fields: Dictionary = rec.get("fields", {})
+		fields.erase("raw_text")
+	rec["modified"] = true
+
+
+## 原文欄の編集をそのままレコードへ反映する。コメント・空行・
+## 終端・未知行・不完全な :S への変換も、逆に :S/:A/:M への
+## 変換も受け付け、保存時は text をそのまま書く。
+func set_record_text(idx: int, text: String) -> void:
+	var parsed := _parse_line(text)
+	var rec: Dictionary = records[idx]
+	rec["kind"] = parsed["kind"]
+	rec["fields"] = parsed["fields"]
+	var fields: Dictionary = rec["fields"]
+	fields["raw_text"] = text
 	rec["modified"] = true
 
 
@@ -185,6 +215,10 @@ static func _read_cc25(s: String, pos: int) -> Array:
 	return [atoms, s.substr(p), p]
 
 
+static func _raw_rec(line: String) -> Dictionary:
+	return _rec("raw", {"raw_text": line})
+
+
 static func _parse_line(line: String) -> Dictionary:
 	if line.begins_with(":S "):
 		return _parse_s(line)
@@ -192,7 +226,7 @@ static func _parse_line(line: String) -> Dictionary:
 		return _parse_a(line)
 	if line.begins_with(":M "):
 		return _parse_m(line)
-	return _rec("raw", {})
+	return _raw_rec(line)
 
 
 static func _parse_s(line: String) -> Dictionary:
@@ -202,9 +236,17 @@ static func _parse_s(line: String) -> Dictionary:
 		var a := _read_atom(line, p)
 		head.append(String(a[0]))
 		p = int(a[1])
-	if head.size() < 3 or String(head[2]) == "":
-		return _rec("raw", {})
+	if head.size() < 3 or String(head[0]) == "" \
+			or String(head[1]) == "" or String(head[2]) == "" \
+			or not String(head[0]).is_valid_int() \
+			or not String(head[1]).is_valid_int() \
+			or not String(head[2]).is_valid_int():
+		return _raw_rec(line)
 	var cc := String(head[2]).to_int()
+	if not CC_PARAMS.has(cc):
+		# 未知の条件はパラメータ長が分からないため、後続を動作
+		# ヘッダと誤読せず、原文編集できる raw 行として扱う。
+		return _raw_rec(line)
 	var f := {"sx": String(head[0]).to_int(), "sy": String(head[1]).to_int(),
 			"cc": cc}
 	var got: Array
@@ -223,8 +265,13 @@ static func _parse_s(line: String) -> Dictionary:
 		var a := _read_atom(line, p)
 		ah.append(String(a[0]))
 		p = int(a[1])
-	if ah.size() < 3 or String(ah[2]) == "":
+	if ah.size() < 3 or String(ah[0]) == "" or String(ah[1]) == "" \
+			or String(ah[2]) == "" \
+			or not String(ah[0]).is_valid_int() \
+			or not String(ah[1]).is_valid_int() \
+			or not String(ah[2]).is_valid_int():
 		f["tail_raw"] = line.substr(3)
+		f["raw_text"] = line
 		return _rec("S_partial", f)
 	f["ax"] = String(ah[0]).to_int()
 	f["ay"] = String(ah[1]).to_int()
@@ -271,8 +318,12 @@ static func _parse_a(line: String) -> Dictionary:
 		var a := _read_atom(line, p)
 		nums.append(String(a[0]))
 		p = int(a[1])
-	if nums.size() < 3:
-		return _rec("raw", {})
+	if nums.size() < 3 or String(nums[0]) == "" \
+			or String(nums[1]) == "" or String(nums[2]) == "" \
+			or not String(nums[0]).is_valid_int() \
+			or not String(nums[1]).is_valid_int() \
+			or not String(nums[2]).is_valid_int():
+		return _raw_rec(line)
 	var f := {"no": String(nums[0]).to_int(), "next": String(nums[1]).to_int(),
 			"wait": String(nums[2]).to_int()}
 	var rest := line.substr(p).lstrip(" ")
@@ -309,7 +360,8 @@ static func _parse_a(line: String) -> Dictionary:
 static func _parse_m(line: String) -> Dictionary:
 	var p := 3
 	var a := _read_atom(line, p)
-	var f := {"no": String(a[0]).to_int()}
+	var no_token := String(a[0])
+	var f := {"no": no_token.to_int()}
 	p = int(a[1])
 	a = _read_atom(line, p)
 	f["pattern"] = String(a[0])
@@ -317,13 +369,24 @@ static func _parse_m(line: String) -> Dictionary:
 	a = _read_atom(line, p)
 	f["caption"] = String(a[0])
 	p = int(a[1])
+	if not no_token.is_valid_int() \
+			or String(f["pattern"]) == "" or String(f["caption"]) == "":
+		return _raw_rec(line)
 	f["action"] = line.substr(p).lstrip(" ")
 	return _rec("M", f)
 
 
 static func build_line(rec: Dictionary) -> String:
-	var f: Dictionary = rec["fields"]
+	var f: Dictionary = rec.get("fields", {})
+	if f.has("raw_text"):
+		return String(f["raw_text"])
 	match String(rec["kind"]):
+		"raw":
+			return String(f.get("text", ""))
+		"S_partial":
+			if f.has("tail_raw"):
+				return ":S " + String(f["tail_raw"])
+			return String(f.get("text", ""))
 		"S":
 			var parts: Array = [":S", "%03d" % int(f["sx"]),
 					"%03d" % int(f["sy"]), "%02d" % int(f["cc"])]

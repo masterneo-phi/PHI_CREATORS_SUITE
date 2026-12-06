@@ -2,7 +2,8 @@ extends HSplitContainer
 ## スイッチエディタ (phi.swt)。FORMAT_SPEC §7。
 ## 左の一覧で選び、右でプルダウン (条件・動作の種別) と
 ## 欄入力で編集する。原文の行も常に表示し、手書き編集もできる。
-## コメント・空行などの行は保持専用として表示する。
+## コメント・空行・終端・未知行・不完全な行も原文欄で編集でき、
+## 原文欄での種別変換もそのまま保存される。
 
 var _project: WorldProject
 var _swt: PhiSwt
@@ -122,6 +123,8 @@ func _summary(i: int, rec: Dictionary) -> String:
 		"M":
 			return "メニュー %04d" % int(f.get("no", 0))
 	var line := _swt.raw_lines.line_text(i)
+	if bool(rec.get("modified", false)) and f.has("raw_text"):
+		line = String(f["raw_text"])
 	return line.substr(0, 60) if line != "" else "(空行)"
 
 
@@ -388,23 +391,20 @@ func _show_detail(rec_idx: int) -> void:
 		_show_m(rec, f)
 	else:
 		var l := Label.new()
-		l.text = "この行は保持専用です (コメント・空行など):\n"
-		l.text += _swt.raw_lines.line_text(rec_idx)
+		l.text = "この行はフォームで解釈できない行です。" \
+				+ "下の原文欄でそのまま編集できます" \
+				+ " (コメント・空行・終端・未知行・不完全な行を含む)。"
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_detail.add_child(l)
-		return
-	# 原文の行 (手書き編集)
+	# 原文の行 (手書き編集)。全行に表示し、種別変換を含め
+	# 入力文字列そのものを保存対象にする。
 	var original_line := PhiSwt.build_line(rec)
 	if not bool(rec.get("modified", false)):
 		original_line = _swt.raw_lines.line_text(rec_idx)
 	_line_row("原文の行", original_line, func(t: String) -> void:
-		var parsed := PhiSwt._parse_line(t)
-		if String(parsed["kind"]) != "raw":
-			rec["fields"] = parsed["fields"]
-			rec["kind"] = parsed["kind"]
-			_swt.touch(rec)
-			_list.set_item_text(_indices.find(rec_idx),
-					_summary(rec_idx, rec)))
+		_swt.set_record_text(rec_idx, t)
+		_list.set_item_text(_indices.find(rec_idx),
+				_summary(rec_idx, rec)))
 
 
 func _request_pick(handler: Callable) -> void:
