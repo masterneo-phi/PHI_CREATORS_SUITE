@@ -72,5 +72,33 @@ func _initialize() -> void:
 	saved = proj.save_all()
 	_check("phi.td" in proj.last_save_errors, "write failure reported")
 	_check(proj.td_dirty(), "dirty kept after write failure")
+	# :GA 印付きゲートが編集で壊れない
+	var ga := PhiTd.parse(PhiRawLines.from_bytes(
+			":GA 010 020 030 040 Label  1.2.3.4\n.\n".to_utf8_buffer()))
+	var grec: Dictionary = ga.records[0]
+	_check(int(grec["fields"]["x"]) == 10
+			and String(grec["fields"]["mark"]) == "A", "GA parse")
+	ga.touch(grec)
+	_check(Cp932.decode(ga.serialize()).begins_with(":GA 010 020 030 040"),
+			"GA build: " + Cp932.decode(ga.serialize()))
+	# dd ?? とロック形が高さ変更で畳まれない
+	var dd := PhiDd.parse("??{]\n".to_utf8_buffer(), 2, 1)
+	dd.set_height(0, 0, 1)
+	dd.set_height(1, 0, 0)
+	_check(Cp932.decode(dd.serialize()) == "?1{]\n",
+			"dd ??/lock keep: " + Cp932.decode(dd.serialize()))
+	# fd AREA_SUB 3桁格子が往復する
+	var fd := PhiFd.parse(
+			"000001\n:E 000 00 Field\n.\n".to_utf8_buffer(), 2, 1)
+	_check(fd.cell_width == 3, "fd AREA_SUB width")
+	_check(Cp932.decode(fd.serialize())
+			== "000001\n:E 000 00 Field\n.\n",
+			"fd AREA_SUB roundtrip: " + Cp932.decode(fd.serialize()))
+	# raw レコード touch で行が消えない
+	var crt := PhiCrt.parse(PhiRawLines.from_bytes(
+			"# comment\n.\n".to_utf8_buffer()))
+	crt.touch(crt.records[0])
+	_check(Cp932.decode(crt.serialize()).contains("# comment"),
+			"raw line kept")
 	print("test_save_dirty: ", _checks, " checks, ", _failures, " failures")
 	quit(1 if _failures > 0 else 0)

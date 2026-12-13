@@ -8,10 +8,11 @@ extends RefCounted
 var size_x := 0
 var size_y := 0
 var _raw: PackedByteArray = PackedByteArray() ## 2バイト/マス
-var _codes: PackedByteArray = PackedByteArray()
+var _codes: PackedInt32Array = PackedInt32Array()
 var _edited := {}
 var force_dirty := false ## 新規作成直後は保存対象にする
 var struct_dirty := false ## :E 追加/削除などレコード列自体の変更
+var cell_width := 2 ## 1マスの桁数 (AREA_SUB 世界は3)
 var records: Array[Dictionary] = []
 var raw_lines: PhiRawLines
 
@@ -45,23 +46,27 @@ static func parse(data: PackedByteArray, sx: int, sy: int) -> PhiFd:
 	var fd := PhiFd.new()
 	fd.size_x = sx
 	fd.size_y = sy
-	fd._raw.resize(sx * sy * 2)
-	fd._codes.resize(sx * sy)
 	var all := PhiRawLines.from_bytes(data)
+	# AREA_SUB (3桁/マス) 判定: 格子行の長さが sx*3 に合う場合
+	if sx > 0 and all.line_count() > 0 and all.lines[0].size() >= sx * 3:
+		fd.cell_width = 3
+	fd._raw.resize(sx * sy * fd.cell_width)
+	fd._codes.resize(sx * sy)
 	for y in sy:
 		var row := PackedByteArray()
 		if y < all.line_count():
 			row = all.lines[y]
 		for x in sx:
 			var i := y * sx + x
-			var c1 := 0x30
-			var c2 := 0x30
-			if x * 2 + 1 < row.size():
-				c1 = row[x * 2]
-				c2 = row[x * 2 + 1]
-			fd._raw[i * 2] = c1
-			fd._raw[i * 2 + 1] = c2
-			fd._codes[i] = _hex2(c1, c2)
+			var w := fd.cell_width
+			var code := 0
+			for k in w:
+				var c := 0x30
+				if x * w + k < row.size():
+					c = row[x * w + k]
+				fd._raw[i * w + k] = c
+				code = code * 16 + _hex1(c)
+			fd._codes[i] = code
 	fd.raw_lines = PhiRawLines.new()
 	for li in range(sy, all.line_count()):
 		fd.raw_lines.lines.append(all.lines[li])
@@ -102,8 +107,14 @@ static func _parse_directive(line: String) -> Dictionary:
 		var letter := line[1]
 		if letter == "E":
 			var rest := line.substr(2).lstrip(" ")
-			var code := rest.substr(0, 2)
-			var after_code := rest.substr(2).lstrip(" ")
+			var code_len := 2
+			# AREA_SUB: コード3桁 + 空白 + 階2桁
+			if rest.length() >= 7 and rest[3] == " " \
+					and rest.substr(0, 3).is_valid_hex_number() \
+					and rest.substr(4, 2).is_valid_int():
+				code_len = 3
+			var code := rest.substr(0, code_len)
+			var after_code := rest.substr(code_len).lstrip(" ")
 			var floor_s := after_code.substr(0, 2)
 			var tail := after_code.substr(2)
 			var name := ""
@@ -177,7 +188,7 @@ func used_codes() -> Array[int]:
 
 ## :E レコードをコードで探す (無ければ -1)
 func find_e(code: int) -> int:
-	var hex := "%02x" % code
+	var hex := ("%0" + str(cell_width) + "x") % code
 	for i in records.size():
 		if String(records[i]["kind"]) == "E" \
 				and String(records[i]["fields"]["code"]).to_lower() == hex:
@@ -193,6 +204,10 @@ func is_dirty() -> bool:
 	for rec in records:
 		if bool(rec.get("modified", false)):
 			return true
+	if raw_lines != null:
+		for d in raw_lines.dirty:
+			if d:
+				return true
 	return false
 
 
@@ -202,16 +217,16 @@ func serialize() -> PackedByteArray:
 		for x in size_x:
 			var i := y * size_x + x
 			if _edited.has(i):
-				var s := "%02x" % _codes[i]
-				var b := s.to_ascii_buffer()
-				out.append(b[0])
-				out.append(b[1])
+				var s := ("%0" + str(cell_width) + "x") % _codes[i]
+				out.append_array(s.to_ascii_buffer())
 			else:
-				out.append(_raw[i * 2])
-				out.append(_raw[i * 2 + 1])
+				for k in cell_width:
+					out.append(_raw[i * cell_width + k])
 		out.append(0x0A)
 	for i in records.size():
 		if bool(records[i].get("modified", false)):
-			raw_lines.set_line_text(i, build_directive(records[i]))
+			var _built := build_directive(records[i])
+			if _built != "":
+				raw_lines.set_line_text(i, _built)
 	out.append_array(raw_lines.to_bytes())
 	return out

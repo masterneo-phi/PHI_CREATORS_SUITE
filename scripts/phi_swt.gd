@@ -399,11 +399,11 @@ static func build_line(rec: Dictionary) -> String:
 		"S":
 			var parts: Array = [":S", "%03d" % int(f["sx"]),
 					"%03d" % int(f["sy"]), "%02d" % int(f["cc"])]
-			parts.append_array(f["cond"])
+			parts.append_array(Array(f.get("cond", [])))
 			parts.append("%03d" % int(f["ax"]))
 			parts.append("%03d" % int(f["ay"]))
 			parts.append("%02d" % int(f["dd"]))
-			parts.append_array(f["act"])
+			parts.append_array(Array(f.get("act", [])))
 			var out := " ".join(parts)
 			if f.has("tail_raw"):
 				out += String(f["tail_raw"])

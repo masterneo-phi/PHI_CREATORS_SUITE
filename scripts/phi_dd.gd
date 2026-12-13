@@ -12,6 +12,7 @@ var size_x := 0
 var size_y := 0
 var _raw: PackedByteArray = PackedByteArray() ## 2バイト/マス
 var _codes: PackedByteArray = PackedByteArray()
+var _orig_codes: PackedByteArray = PackedByteArray() ## 読込時のコード (高さだけ変更でロック形/表面を畳まないため)
 var _roof: PackedByteArray = PackedByteArray()
 var _height: PackedInt32Array = PackedInt32Array() ## −1〜+3 (段)
 var _edited := {}
@@ -25,7 +26,7 @@ const CHAR_TO_CODE := {
 	0x78: 0x13, 0x2F: 0x20, 0x2E: 0x40, 0x73: 0x42, 0x5B: 0x7C,
 	0x5A: 0x6C, 0x24: 0x79, 0x21: 0x80, 0x61: 0xC2, 0x49: 0xC0,
 	0x25: 0xC1, 0x7C: 0xD0, 0x5E: 0xD1, 0x54: 0xDC, 0x3D: 0xDD,
-	0x48: 0xEC, 0x7B: 0xED, 0x23: 0xFC, 0x40: 0xFD,
+	0x48: 0xEC, 0x7B: 0xED, 0x23: 0xFC, 0x40: 0xFD, 0x3F: 0xFF,
 }
 ## 内部コード → ライタ正規ペア (save_dd の格子用表)
 const CODE_TO_PAIR := {
@@ -44,13 +45,13 @@ const CODE_TO_NAME := {
 	0x7C: "ドア", 0x6C: "隠しドア(金属)", 0x79: "隠しドア(煉瓦)",
 	0x80: "バリアー(対知的生物)", 0xC2: "バリアー(アストラル以外)",
 	0xC0: "鉄格子", 0xD0: "窓", 0xDC: "木", 0xDD: "ガラス",
-	0xEC: "金属壁", 0xFC: "煉瓦壁", 0xFD: "岩壁",
+	0xEC: "金属壁", 0xFC: "煉瓦壁", 0xFD: "岩壁", 0xFF: "不可視領域",
 }
 ## パレットに出すコード (ロック形は保存で畳まれるため出さない)
 const PALETTE: Array[int] = [
 	0x00, 0x10, 0x11, 0x12, 0xD1, 0xDC, 0x01, 0x13, 0x20, 0x42,
 	0x7C, 0x6C, 0x79, 0xD0, 0xDD, 0xC0, 0xEC, 0xFC, 0xFD, 0x08,
-	0x40, 0x80, 0xC2,
+	0x40, 0x80, 0xC2, 0xFF,
 ]
 ## 見た目文字 (バイト) → 高さ (段)。'~' (屋根) とは排他。
 const BYTE_TO_HEIGHT := {0x31: 1, 0x32: 2, 0x33: 3, 0x39: -1}
@@ -86,6 +87,7 @@ static func create_new(sx: int, sy: int) -> PhiDd:
 			else:
 				dd._raw[i * 2] = 0x20
 				dd._raw[i * 2 + 1] = 0x20
+	dd._orig_codes = dd._codes.duplicate()
 	dd.tail = PhiRawLines.from_bytes(PackedByteArray())
 	return dd
 
@@ -118,6 +120,7 @@ static func parse(data: PackedByteArray, sx: int, sy: int) -> PhiDd:
 			dd._codes[i] = int(CHAR_TO_CODE.get(c1, 0))
 			dd._roof[i] = 1 if c2 == 0x7E else 0
 			dd._height[i] = int(BYTE_TO_HEIGHT.get(c2, 0))
+	dd._orig_codes = dd._codes.duplicate()
 	dd.tail = PhiRawLines.new()
 	for li in range(sy, all.line_count()):
 		dd.tail.lines.append(all.lines[li])
@@ -196,11 +199,20 @@ func serialize() -> PackedByteArray:
 			if _edited.has(i):
 				var pair := String(CODE_TO_PAIR.get(_codes[i], "  "))
 				var b := pair.to_ascii_buffer()
-				out.append(b[0])
+				# 地形コードが読込時と同じなら元の1文字目・表面文字を保つ
+				# (ロック形 { や表面 #] を高さ変更だけで畳まない)
+				var same_code := i < _orig_codes.size() \
+						and _orig_codes[i] == _codes[i]
+				out.append(_raw[i * 2] if same_code else b[0])
 				if _height[i] != 0:
 					out.append(int(HEIGHT_TO_BYTE.get(_height[i], b[1])))
+				elif _roof[i] == 1:
+					out.append(0x7E)
 				else:
-					out.append(0x7E if _roof[i] == 1 else b[1])
+					out.append(_raw[i * 2 + 1] if same_code \
+							and _raw[i * 2 + 1] != 0x7E \
+							and not BYTE_TO_HEIGHT.has(_raw[i * 2 + 1]) \
+							else b[1])
 			else:
 				out.append(_raw[i * 2])
 				out.append(_raw[i * 2 + 1])

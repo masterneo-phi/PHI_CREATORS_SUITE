@@ -28,7 +28,9 @@ static func load_file(path: String) -> PhiEx:
 func serialize() -> PackedByteArray:
 	for i in records.size():
 		if bool(records[i].get("modified", false)):
-			raw_lines.set_line_text(i, build_line(records[i]))
+			var _built := build_line(records[i])
+			if _built != "":
+				raw_lines.set_line_text(i, _built)
 	return raw_lines.to_bytes()
 
 

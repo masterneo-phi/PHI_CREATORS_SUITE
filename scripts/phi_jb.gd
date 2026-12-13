@@ -48,7 +48,9 @@ static func load_file(path: String) -> PhiJb:
 func serialize() -> PackedByteArray:
 	for i in records.size():
 		if bool(records[i].get("modified", false)):
-			raw_lines.set_line_text(i, build_line(records[i]))
+			var _built := build_line(records[i])
+			if _built != "":
+				raw_lines.set_line_text(i, _built)
 	return raw_lines.to_bytes()
 
 
@@ -151,7 +153,7 @@ func job_rate(no: int, slot: int) -> int:
 
 ## 指定の種類・番号のレコード番号 (無ければ -1)
 func find_record(kind: String, no: int) -> int:
-	for i in records.size():
+	for i in range(records.size() - 1, -1, -1):
 		if String(records[i]["kind"]) == kind \
 				and int(records[i]["fields"].get("no", -1)) == no:
 			return i

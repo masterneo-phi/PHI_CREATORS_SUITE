@@ -68,7 +68,7 @@ func _run() -> void:
 	# エネミー編集 → 保存で phi.ed だけが変わる
 	_check(p.ed != null and p.ed.blocks().size() > 0, "ed loaded with blocks")
 	var ed_before := FileAccess.get_file_as_bytes(tmp.path_join("phi.ed"))
-	var hrec := p.ed.records[0]
+	var hrec := p.ed.records[int(p.ed.blocks()[0]["header"])]
 	hrec["fields"]["mhp"] = "4321"
 	p.ed.touch(hrec)
 	var saved2 := p.save_all()

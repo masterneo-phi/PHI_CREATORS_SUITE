@@ -52,7 +52,9 @@ static func load_file(path: String) -> PhiEd:
 func serialize() -> PackedByteArray:
 	for i in records.size():
 		if bool(records[i].get("modified", false)):
-			raw_lines.set_line_text(i, build_line(records[i], i))
+			var _built := build_line(records[i], i)
+			if _built != "":
+				raw_lines.set_line_text(i, _built)
 	return raw_lines.to_bytes()
 
 
@@ -71,6 +73,9 @@ func blocks() -> Array[Dictionary]:
 		elif kind == "term" and start >= 0:
 			out.append({"header": start, "end": i})
 			start = -1
+	if start >= 0:
+		# 終端 "." が欠けた最終ブロックも一覧に出す (end は末尾の次)
+		out.append({"header": start, "end": records.size()})
 	return out
 
 

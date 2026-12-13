@@ -34,7 +34,9 @@ static func load_file(path: String) -> PhiTd:
 func serialize() -> PackedByteArray:
 	for i in records.size():
 		if bool(records[i].get("modified", false)):
-			raw_lines.set_line_text(i, build_line(records[i]))
+			var _built := build_line(records[i])
+			if _built != "":
+				raw_lines.set_line_text(i, _built)
 	return raw_lines.to_bytes()
 
 
@@ -71,9 +73,10 @@ func remove_record(idx: int) -> void:
 
 ## 種別で最初のレコードを探す (なければ空 Dictionary)
 func find_record(kind: String) -> Dictionary:
-	for rec in records:
-		if String(rec["kind"]) == kind:
-			return rec
+	# 重複行はサーバ同様、最後の行が効く
+	for i in range(records.size() - 1, -1, -1):
+		if String(records[i]["kind"]) == kind:
+			return records[i]
 	return {}
 
 
@@ -160,11 +163,19 @@ static func _parse_line(line: String) -> Dictionary:
 		"F":
 			return _rec("F", {"graphic": body.lstrip(" ")})
 		"G", "g":
-			var p := _take_tokens(body, 4)
+			var mark := ""
+			var gbody := body
+			if body.length() >= 2 and body[0] in "AB" and body[1] == " ":
+				mark = body[0] # :GA / :GB の印
+				gbody = body.substr(1)
+			var p := _take_tokens(gbody, 4)
 			var lr := _take_label(String(p[4]))
 			return _rec(kind, {"x": String(p[0]).to_int(),
 					"y": String(p[1]).to_int(),
 					"dx": String(p[2]).to_int(), "dy": String(p[3]).to_int(),
+					"x_raw": String(p[0]), "y_raw": String(p[1]),
+					"dx_raw": String(p[2]), "dy_raw": String(p[3]),
+					"mark": mark,
 					"label": lr[0], "dest": lr[1], "label_width": int(lr[2])})
 		"P":
 			var num := -1
@@ -215,8 +226,10 @@ static func build_line(rec: Dictionary) -> String:
 			var ys_text := ("+" + str(ys)) if ys > 0 else str(ys)
 			return ":t %s %s" % [ys_text, String(f["yname"])]
 		"O":
-			var tokens: PackedStringArray = f["tokens"]
-			return ":O " + " ".join(tokens)
+			var parts: Array[String] = []
+			for t in Array(f.get("tokens", [])):
+				parts.append(String(t))
+			return ":O " + " ".join(parts)
 		"U":
 			return ":U " + String(f["codes"])
 		"R":
@@ -229,9 +242,18 @@ static func build_line(rec: Dictionary) -> String:
 		"G", "g":
 			var label := _pad_bytes(String(f["label"]),
 					int(f.get("label_width", GATE_LABEL_FIELD)))
-			return ":%s %03d %03d %03d %03d %s%s" % [String(rec["kind"]),
-					int(f["x"]), int(f["y"]), int(f["dx"]), int(f["dy"]),
-					label, String(f["dest"])]
+			if not label.ends_with("  "):
+				label += "  " # ラベル終端の2連続空白を保証
+			var coords: Array[String] = []
+			for key in ["x", "y", "dx", "dy"]:
+				var raw := String(f.get(key + "_raw", ""))
+				if raw == "---" and int(f[key]) == 0:
+					coords.append("---")
+				else:
+					coords.append("%03d" % int(f[key]))
+			return ":%s%s %s %s %s %s %s%s" % [String(rec["kind"]),
+					String(f.get("mark", "")), coords[0], coords[1],
+					coords[2], coords[3], label, String(f["dest"])]
 		"P":
 			if int(f["num"]) < 0:
 				return ":P " + String(f["password"])
@@ -239,6 +261,8 @@ static func build_line(rec: Dictionary) -> String:
 		"H":
 			var label := _pad_bytes(String(f["name"]),
 					int(f.get("label_width", H_NAME_FIELD)))
+			if not label.ends_with("  "):
+				label += "  "
 			var tail := String(f["ip"])
 			if String(f["rest"]) != "":
 				tail += " " + String(f["rest"])
