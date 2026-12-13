@@ -35,17 +35,17 @@ static func has(tokens: Array, code: String) -> bool:
 	return tokens.has(code)
 
 
-static func remove_code(tokens: Array, code: String) -> Array:
-	var out: Array = []
+static func remove_code(tokens: Array, code: String) -> Array[String]:
+	var out: Array[String] = []
 	for t in tokens:
 		if String(t) != code:
-			out.append(t)
+			out.append(String(t))
 	return out
 
 
 ## pair/flag の設定: on なら code を入れ、off なら対コードと共に除く
 static func set_flag(tokens: Array, on_code: String, off_code: String,
-		on: bool) -> Array:
+		on: bool) -> Array[String]:
 	var out := remove_code(tokens, on_code)
 	if off_code != "":
 		out = remove_code(out, off_code)
@@ -68,20 +68,22 @@ static func get_int(tokens: Array, prefix: String) -> int:
 
 
 static func set_int(tokens: Array, prefix: String, value: int,
-		default_value: int) -> Array:
-	var out: Array = []
+		default_value: int) -> Array[String]:
+	var out: Array[String] = []
 	for t in tokens:
 		var s := String(t)
 		if not (s.length() == prefix.length() + 1 and s.begins_with(prefix)):
-			out.append(t)
+			out.append(s)
 	if value != default_value:
 		out.append(prefix + str(value))
 	return out
 
 
 ## 選択式: options の全コードを除いてから選ばれたコードを入れる
-static func set_choice(tokens: Array, options: Dictionary, code: String) -> Array:
-	var out: Array = tokens.duplicate()
+static func set_choice(tokens: Array, options: Dictionary, code: String) -> Array[String]:
+	var out: Array[String] = []
+	for t in tokens:
+		out.append(String(t))
 	for v in options.values():
 		if String(v) != "":
 			out = remove_code(out, String(v))

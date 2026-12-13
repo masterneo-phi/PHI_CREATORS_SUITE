@@ -56,6 +56,8 @@ const U_DEFS: Array[Dictionary] = [
 		"label": "斧・刃のダメージ補正", "help": "斧と刃のダメージ計算に補正を入れる"},
 	{"key": "burst_to_caster", "kind": "flag", "on": "BX", "default": "off",
 		"label": "バースト被害は術者のみ表示", "help": "魔法暴走の被害メッセージを術者にだけ見せる"},
+	{"key": "charge_use", "kind": "flag", "on": "CO", "default": "off",
+		"label": "チャージ品の使用を許可", "help": "Charge spell されたアイテムの使用を許可する"},
 	{"key": "charge_time", "kind": "flag", "on": "CT", "default": "off",
 		"label": "チャージ再使用の待ち時間", "help": "チャージアイテムに再使用までの待ち時間をつける"},
 	{"key": "charge_degrade", "kind": "flag", "on": "CD", "default": "off",
