@@ -108,6 +108,9 @@ func _delete() -> void:
 	if sel.is_empty() or String(_od.records[sel[0]]["kind"]) != "O":
 		return
 	_od.remove_record(sel[0])
+	for child in _detail.get_children():
+		_detail.remove_child(child)
+		child.queue_free()
 	_refresh()
 
 

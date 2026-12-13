@@ -132,6 +132,7 @@ func _add_enemy() -> void:
 
 
 func _insert_record(at: int, rec: Dictionary) -> void:
+	_ed.struct_dirty = true
 	_ed.raw_lines.lines.insert(at, PackedByteArray())
 	_ed.raw_lines.eols.insert(at, "\n".to_utf8_buffer())
 	_ed.raw_lines.dirty.insert(at, false)
@@ -298,6 +299,9 @@ func _delete_sub() -> void:
 		return
 	_ed.remove_record(_sub_indices[sel[0]])
 	_block["end"] = int(_block["end"]) - 1
+	for child in _sub_detail.get_children():
+		_sub_detail.remove_child(child)
+		child.queue_free()
 	_refresh_subs()
 
 

@@ -34,6 +34,7 @@ var has_cls := false
 var _bb_bytes := PackedByteArray()
 var _inf_bytes := PackedByteArray()
 var _cls_bytes := PackedByteArray()
+var last_save_errors: Array[String] = [] ## 直近 save_all で書けなかったファイル名
 
 
 func open(p_dir: String) -> bool:
@@ -192,6 +193,8 @@ static func _read_text(path: String) -> String:
 static func _model_dirty(model: RefCounted) -> bool:
 	if model == null:
 		return false
+	if bool(model.get("struct_dirty")):
+		return true
 	var records: Array = model.get("records")
 	for rec in records:
 		if bool(rec.get("modified", false)):
@@ -200,6 +203,7 @@ static func _model_dirty(model: RefCounted) -> bool:
 
 
 static func _clear_modified(model: RefCounted) -> void:
+	model.set("struct_dirty", false)
 	var records: Array = model.get("records")
 	for rec in records:
 		rec["modified"] = false
@@ -257,81 +261,78 @@ func cls_dirty() -> bool:
 	return Cp932.encode(cls_text) != _cls_bytes
 
 
-## 変更のあるファイルを保存する (.bak を残す)。保存した名前を返す
+## 変更のあるファイルを保存する (.bak を残す)。保存した名前を返す。
+## 書けなかったファイルは last_save_errors に入れ、modified は消さない。
 func save_all() -> Array[String]:
 	var saved: Array[String] = []
-	if td_dirty():
-		_write(dir.path_join("phi.td"), td.serialize())
-		_clear_modified(td)
-		saved.append("phi.td")
-	if swt != null and swt_dirty():
-		_write(dir.path_join("phi.swt"), swt.serialize())
-		_clear_modified(swt)
-		saved.append("phi.swt")
-	if ed != null and ed_dirty():
-		_write(dir.path_join("phi.ed"), ed.serialize())
-		_clear_modified(ed)
-		saved.append("phi.ed")
-	if od != null and od_dirty():
-		_write(dir.path_join("phi.od"), od.serialize())
-		_clear_modified(od)
-		saved.append("phi.od")
-	if crt != null and crt_dirty():
-		_write(dir.path_join("phi.crt"), crt.serialize())
-		_clear_modified(crt)
-		saved.append("phi.crt")
-	if ex != null and ex_dirty():
-		_write(dir.path_join("phi.ex"), ex.serialize())
-		_clear_modified(ex)
-		saved.append("phi.ex")
-	if ad != null and ad_dirty():
-		_write(dir.path_join("phi.ad"), ad.serialize())
-		_clear_modified(ad)
-		saved.append("phi.ad")
-	if jb != null and jb_dirty():
-		_write(dir.path_join("phi.jb"), jb.serialize())
-		_clear_modified(jb)
-		saved.append("phi.jb")
-	if pt != null and pt_dirty():
-		_write(dir.path_join("phi.pt"), pt.serialize())
-		_clear_modified(pt)
-		saved.append("phi.pt")
+	last_save_errors.clear()
+	var models := [
+		["phi.td", td, td_dirty()], ["phi.swt", swt, swt != null and swt_dirty()],
+		["phi.ed", ed, ed != null and ed_dirty()],
+		["phi.od", od, od != null and od_dirty()],
+		["phi.crt", crt, crt != null and crt_dirty()],
+		["phi.ex", ex, ex != null and ex_dirty()],
+		["phi.ad", ad, ad != null and ad_dirty()],
+		["phi.jb", jb, jb != null and jb_dirty()],
+		["phi.pt", pt, pt != null and pt_dirty()],
+	]
+	for entry in models:
+		if bool(entry[2]):
+			if _write(dir.path_join(String(entry[0])), entry[1].serialize()):
+				_clear_modified(entry[1])
+				saved.append(String(entry[0]))
+			else:
+				last_save_errors.append(String(entry[0]))
 	if cls_dirty():
-		_write(dir.path_join("phi.cls"), Cp932.encode(cls_text))
-		_cls_bytes = Cp932.encode(cls_text)
-		has_cls = true
-		saved.append("phi.cls")
+		if _write(dir.path_join("phi.cls"), Cp932.encode(cls_text)):
+			_cls_bytes = Cp932.encode(cls_text)
+			has_cls = true
+			saved.append("phi.cls")
+		else:
+			last_save_errors.append("phi.cls")
 	if dd != null and dd.is_dirty():
-		_write(dir.path_join("phi.dd"), dd.serialize())
-		dd._edited.clear()
-		dd.force_dirty = false
-		for i in dd.tail.dirty.size():
-			dd.tail.dirty[i] = false
-		saved.append("phi.dd")
+		if _write(dir.path_join("phi.dd"), dd.serialize()):
+			dd._edited.clear()
+			dd.force_dirty = false
+			dd.struct_dirty = false
+			for i in dd.tail.dirty.size():
+				dd.tail.dirty[i] = false
+			saved.append("phi.dd")
+		else:
+			last_save_errors.append("phi.dd")
 	if fd != null and fd.is_dirty():
-		_write(dir.path_join("phi.fd"), fd.serialize())
-		fd._edited.clear()
-		fd.force_dirty = false
-		_clear_modified(fd)
-		saved.append("phi.fd")
+		if _write(dir.path_join("phi.fd"), fd.serialize()):
+			fd._edited.clear()
+			fd.force_dirty = false
+			_clear_modified(fd)
+			saved.append("phi.fd")
+		else:
+			last_save_errors.append("phi.fd")
 	if bb_dirty():
-		_write(dir.path_join("phi.bb"), Cp932.encode(bb_text))
-		_bb_bytes = Cp932.encode(bb_text)
-		saved.append("phi.bb")
+		if _write(dir.path_join("phi.bb"), Cp932.encode(bb_text)):
+			_bb_bytes = Cp932.encode(bb_text)
+			saved.append("phi.bb")
+		else:
+			last_save_errors.append("phi.bb")
 	if inf_dirty():
-		_write(dir.path_join("phi.inf"), Cp932.encode(inf_text))
-		_inf_bytes = Cp932.encode(inf_text)
-		saved.append("phi.inf")
+		if _write(dir.path_join("phi.inf"), Cp932.encode(inf_text)):
+			_inf_bytes = Cp932.encode(inf_text)
+			saved.append("phi.inf")
+		else:
+			last_save_errors.append("phi.inf")
 	return saved
 
 
-static func _write(path: String, data: PackedByteArray) -> void:
+static func _write(path: String, data: PackedByteArray) -> bool:
 	if FileAccess.file_exists(path):
 		var bak := FileAccess.open(path + ".bak", FileAccess.WRITE)
-		if bak != null:
-			bak.store_buffer(_read_bytes(path))
-			bak.close()
+		if bak == null:
+			return false
+		bak.store_buffer(_read_bytes(path))
+		bak.close()
 	var f := FileAccess.open(path, FileAccess.WRITE)
-	if f != null:
-		f.store_buffer(data)
-		f.close()
+	if f == null:
+		return false
+	f.store_buffer(data)
+	f.close()
+	return true

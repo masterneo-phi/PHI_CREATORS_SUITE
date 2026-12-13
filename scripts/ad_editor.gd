@@ -92,6 +92,9 @@ func _delete_block() -> void:
 	for k in count:
 		_ad.remove_record(start)
 	_block = {}
+	for child in _detail.get_children():
+		_detail.remove_child(child)
+		child.queue_free()
 	_refresh()
 
 

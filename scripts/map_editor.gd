@@ -413,7 +413,12 @@ func _on_area_selected(idx: int) -> void:
 
 func _add_area() -> void:
 	var fd := _project.fd
+	if fd == null:
+		return
 	var used := fd.used_codes()
+	for rec in fd.records:
+		if String(rec["kind"]) == "E":
+			used.append(String(rec["fields"]["code"]).hex_to_int())
 	var next := 0
 	while next in used:
 		next += 1
@@ -422,10 +427,14 @@ func _add_area() -> void:
 	var rec := {"kind": "E", "fields": {"code": "%02x" % next,
 			"floor": "00", "name": "New Area", "flags": "",
 			"name_width": 0}, "modified": true}
-	fd.records.append(rec)
-	fd.raw_lines.lines.append(PackedByteArray())
-	fd.raw_lines.eols.append("\n".to_utf8_buffer())
-	fd.raw_lines.dirty.append(false)
+	fd.struct_dirty = true
+	var at := fd.records.size()
+	if at > 0 and String(fd.records[at - 1]["kind"]) == "term":
+		at -= 1 # 終端 "." の前へ入れる
+	fd.records.insert(at, rec)
+	fd.raw_lines.lines.insert(at, PackedByteArray())
+	fd.raw_lines.eols.insert(at, "\n".to_utf8_buffer())
+	fd.raw_lines.dirty.insert(at, false)
 	_refresh_areas()
 
 

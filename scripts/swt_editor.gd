@@ -96,6 +96,8 @@ func _refresh_list() -> void:
 	if _current >= 0 and _current < _swt.records.size():
 		_list.select(_indices.find(_current))
 		_show_detail(_current)
+	else:
+		_clear_detail()
 
 
 func _summary(i: int, rec: Dictionary) -> String:
@@ -358,7 +360,8 @@ func _line_row(label: String, value: String, on_change: Callable) -> LineEdit:
 	return e
 
 
-func _atoms_box(title: String, atoms: Array) -> VBoxContainer:
+func _atoms_box(title: String, atoms: Array,
+		on_change: Callable = Callable()) -> VBoxContainer:
 	var l := Label.new()
 	l.text = title
 	_detail.add_child(l)
@@ -367,6 +370,9 @@ func _atoms_box(title: String, atoms: Array) -> VBoxContainer:
 	for a in atoms:
 		var e := LineEdit.new()
 		e.text = String(a)
+		if on_change.is_valid():
+			e.text_changed.connect(func(_t: String) -> void:
+				on_change.call(_read_atoms(box)))
 		box.add_child(e)
 	return box
 
@@ -438,7 +444,10 @@ func _show_s(rec: Dictionary, f: Dictionary) -> void:
 		f["cc"] = v
 		_commit(rec))
 	_detail.add_child(cc_box)
-	var cond_box := _atoms_box("条件パラメータ", f.get("cond", []))
+	var cond_box := _atoms_box("条件パラメータ", f.get("cond", []),
+			func(v: Array) -> void:
+				f["cond"] = v
+				_commit(rec))
 	cond_box.child_exiting_tree.connect(func() -> void: pass)
 	var apply_cond := Button.new()
 	apply_cond.text = "条件パラメータを反映"
@@ -463,7 +472,10 @@ func _show_s(rec: Dictionary, f: Dictionary) -> void:
 		f["dd"] = v
 		_commit(rec))
 	_detail.add_child(dd_box)
-	var act_box := _atoms_box("動作パラメータ", f.get("act", []))
+	var act_box := _atoms_box("動作パラメータ", f.get("act", []),
+			func(v: Array) -> void:
+				f["act"] = v
+				_commit(rec))
 	var apply_act := Button.new()
 	apply_act.text = "動作パラメータを反映"
 	apply_act.pressed.connect(func() -> void:

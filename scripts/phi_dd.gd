@@ -16,6 +16,7 @@ var _roof: PackedByteArray = PackedByteArray()
 var _height: PackedInt32Array = PackedInt32Array() ## −1〜+3 (段)
 var _edited := {}
 var force_dirty := false ## 新規作成直後は保存対象にする
+var struct_dirty := false ## :T 追加/削除など行列自体の変更
 var tail: PhiRawLines
 
 ## 地形文字 (バイト) → 内部コード
@@ -176,7 +177,7 @@ func set_height(x: int, y: int, height: int) -> void:
 
 
 func is_dirty() -> bool:
-	if force_dirty:
+	if force_dirty or struct_dirty:
 		return true
 	if not _edited.is_empty():
 		return true
@@ -224,16 +225,19 @@ func t_records() -> Array[Dictionary]:
 
 
 func set_t_record(line_idx: int, x: int, y: int, pair: String) -> void:
+	struct_dirty = true
 	tail.set_line_text(line_idx, ":T %03d %03d %s" % [x, y, pair])
 
 
 func add_t_record(x: int, y: int, pair: String) -> void:
+	struct_dirty = true
 	tail.lines.append(Cp932.encode(":T %03d %03d %s" % [x, y, pair]))
 	tail.eols.append("\n".to_utf8_buffer())
 	tail.dirty.append(true)
 
 
 func remove_t_record(line_idx: int) -> void:
+	struct_dirty = true
 	tail.lines.remove_at(line_idx)
 	tail.eols.remove_at(line_idx)
 	tail.dirty.remove_at(line_idx)

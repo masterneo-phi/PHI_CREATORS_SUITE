@@ -331,11 +331,22 @@ func _return_from_pick() -> void:
 		_pick_return_idx = -1
 
 
+## 未コミット欄 (反映ボタン式) をモデルへ流し込む
+func _flush_editors() -> void:
+	for key in _editors.keys():
+		if _editors[key].has_method("flush_pending"):
+			_editors[key].call("flush_pending")
+
+
 func _on_save_pressed() -> void:
 	if _project == null:
 		return
+	_flush_editors()
 	var saved := _project.save_all()
-	if saved.is_empty():
+	if not _project.last_save_errors.is_empty():
+		_status_label.text = "保存できませんでした: " \
+				+ ", ".join(_project.last_save_errors)
+	elif saved.is_empty():
 		_status_label.text = "変更はありません"
 	else:
 		_status_label.text = "保存しました: " + ", ".join(saved)
@@ -384,7 +395,11 @@ func _on_launch_server() -> void:
 		_status_label.text = "サーバーの場所を設定してください"
 		_show_launch_settings()
 		return
+	_flush_editors()
 	_project.save_all()
+	if not _project.last_save_errors.is_empty():
+		_status_label.text = "保存できませんでした: " + ", ".join(_project.last_save_errors)
+		return
 	var scmd := server_command(server, _project.dir, OS.get_name())
 	var spid := OS.create_process(String(scmd[0]), scmd[1])
 	if spid < 0:
@@ -490,6 +505,7 @@ func _font_size_cfg() -> int:
 
 func _on_font_size_changed(v: float) -> void:
 	var size := int(v)
+	_flush_editors()
 	theme = AppTheme.build(size)
 	# 相対指定の文字サイズも追随するよう、開いているエディタを作り直す
 	for key in _editors.keys():
@@ -520,8 +536,12 @@ func _on_autosave_toggled(on: bool) -> void:
 func _on_autosave_tick() -> void:
 	if _project == null:
 		return
+	_flush_editors()
 	var saved := _project.save_all()
-	if not saved.is_empty():
+	if not _project.last_save_errors.is_empty():
+		_status_label.text = "自動保存できませんでした: " \
+				+ ", ".join(_project.last_save_errors)
+	elif not saved.is_empty():
 		var t := Time.get_time_dict_from_system()
 		_status_label.text = "自動保存しました (%02d:%02d): %s" % [
 			int(t["hour"]), int(t["minute"]), ", ".join(saved)]

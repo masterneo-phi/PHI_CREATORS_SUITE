@@ -236,6 +236,13 @@ func _o_flag_row(code: String, label: String, help: String) -> void:
 var _u_help_label: Label
 
 
+## 保存前に手書き :U 欄を反映する (main から呼ばれる)
+func flush_pending() -> void:
+	if _u_raw != null and _u_raw.text != _u_codes():
+		_set_u_codes(_u_raw.text)
+		_refresh_u_controls()
+
+
 func _u_codes() -> String:
 	var r := _td.find_record("U")
 	if r.is_empty():
@@ -458,6 +465,10 @@ func _apply_gate_form(edits: Array) -> void:
 		return
 	var rec := _td.records[_gate_indices[sel[0]]]
 	var f: Dictionary = rec["fields"]
+	# 種別欄は G/g の切替だけ受ける (H は欄構成が違うため)
+	var want_kind := String(edits[0].text).strip_edges()
+	if want_kind in ["G", "g"] and String(rec["kind"]) in ["G", "g"]:
+		rec["kind"] = want_kind
 	if String(rec["kind"]) in ["G", "g"]:
 		f["x"] = edits[1].text.to_int()
 		f["y"] = edits[2].text.to_int()
@@ -515,6 +526,8 @@ func _simple_list(kind: String, title: String, help: String) -> void:
 		if not edit.has_meta("rec_idx"):
 			return
 		var rec_idx := int(edit.get_meta("rec_idx"))
+		if rec_idx not in _td.record_indices(kind):
+			return # 追加/削除でずれた古い番号は触らない
 		var parsed := PhiTd._parse_line(t)
 		if String(parsed["kind"]) == kind:
 			_td.records[rec_idx]["fields"] = parsed["fields"]
@@ -526,14 +539,18 @@ func _simple_list(kind: String, title: String, help: String) -> void:
 	add_btn.pressed.connect(func() -> void:
 		var proto := PhiTd._parse_line(":" + kind + " ")
 		_td.add_record(proto)
-		refresh.call())
+		refresh.call()
+		_refresh_gates())
 	var del_btn := Button.new()
 	del_btn.text = "削除"
 	del_btn.pressed.connect(func() -> void:
 		var sel := list.get_selected_items()
 		if sel.size() > 0:
 			_td.remove_record(_td.record_indices(kind)[sel[0]])
-			refresh.call())
+			edit.remove_meta("rec_idx")
+			edit.text = ""
+			refresh.call()
+			_refresh_gates())
 	btns.add_child(add_btn)
 	btns.add_child(del_btn)
 	_box.add_child(btns)

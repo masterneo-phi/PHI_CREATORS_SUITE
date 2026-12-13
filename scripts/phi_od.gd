@@ -7,6 +7,7 @@ extends RefCounted
 
 var raw_lines: PhiRawLines
 var records: Array[Dictionary] = []
+var struct_dirty := false ## 追加/削除などレコード列自体の変更
 
 const DIR_CHARS := "NESWBRFL"
 
@@ -38,6 +39,7 @@ func touch(rec: Dictionary) -> void:
 
 
 func add_record(rec: Dictionary) -> int:
+	struct_dirty = true
 	raw_lines.lines.append(PackedByteArray())
 	raw_lines.eols.append("\n".to_utf8_buffer())
 	raw_lines.dirty.append(false)
@@ -47,6 +49,7 @@ func add_record(rec: Dictionary) -> int:
 
 
 func remove_record(idx: int) -> void:
+	struct_dirty = true
 	raw_lines.lines.remove_at(idx)
 	raw_lines.eols.remove_at(idx)
 	raw_lines.dirty.remove_at(idx)

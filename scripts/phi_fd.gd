@@ -11,6 +11,7 @@ var _raw: PackedByteArray = PackedByteArray() ## 2バイト/マス
 var _codes: PackedByteArray = PackedByteArray()
 var _edited := {}
 var force_dirty := false ## 新規作成直後は保存対象にする
+var struct_dirty := false ## :E 追加/削除などレコード列自体の変更
 var records: Array[Dictionary] = []
 var raw_lines: PhiRawLines
 
@@ -185,7 +186,7 @@ func find_e(code: int) -> int:
 
 
 func is_dirty() -> bool:
-	if force_dirty:
+	if force_dirty or struct_dirty:
 		return true
 	if not _edited.is_empty():
 		return true

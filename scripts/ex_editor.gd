@@ -82,6 +82,8 @@ func _add(letter: String) -> void:
 				"rest": " *                               ---- -- - -- -- -- --"},
 				"modified": true}
 	_ex.add_record(rec)
+	if letter in ["G", "g"]:
+		_ex.add_record({"kind": "term", "fields": {}, "modified": true})
 	_refresh()
 
 
@@ -90,6 +92,9 @@ func _delete() -> void:
 	if sel.is_empty():
 		return
 	_ex.remove_record(sel[0])
+	for child in _detail.get_children():
+		_detail.remove_child(child)
+		child.queue_free()
 	_refresh()
 
 

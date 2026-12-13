@@ -14,6 +14,7 @@ extends RefCounted
 
 var raw_lines: PhiRawLines
 var records: Array[Dictionary] = []
+var struct_dirty := false ## 追加/削除などレコード列自体の変更
 
 ## アトム種別: "tok" 空白区切り / "q" 引用 (両種) / "qD" " のみ /
 ## "rest" 行末まで / "opt_tok" あってもなくてもよい tok
@@ -114,16 +115,24 @@ func set_record_text(idx: int, text: String) -> void:
 
 ## 行と対応させてレコードを追加し、その番号を返す
 func add_record(rec: Dictionary) -> int:
-	raw_lines.lines.append(PackedByteArray())
-	raw_lines.eols.append("\n".to_utf8_buffer())
-	raw_lines.dirty.append(false)
+	struct_dirty = true
 	rec["modified"] = true
-	records.append(rec)
-	return records.size() - 1
+	# ファイル終端 "." の後ろに入れるとサーバが読まないため、その前へ挿入
+	var at := records.size()
+	while at > 0 and raw_lines.line_text(at - 1).strip_edges() == "":
+		at -= 1
+	if at > 0 and raw_lines.line_text(at - 1).strip_edges() == ".":
+		at -= 1
+	raw_lines.lines.insert(at, PackedByteArray())
+	raw_lines.eols.insert(at, "\n".to_utf8_buffer())
+	raw_lines.dirty.insert(at, false)
+	records.insert(at, rec)
+	return at
 
 
 ## 行ごとレコードを削除する
 func remove_record(idx: int) -> void:
+	struct_dirty = true
 	raw_lines.lines.remove_at(idx)
 	raw_lines.eols.remove_at(idx)
 	raw_lines.dirty.remove_at(idx)
