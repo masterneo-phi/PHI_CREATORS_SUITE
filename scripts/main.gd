@@ -13,6 +13,7 @@ const AdEditor := preload("res://scripts/ad_editor.gd")
 const JbEditor := preload("res://scripts/jb_editor.gd")
 const PtEditor := preload("res://scripts/pt_editor.gd")
 const ClsEditor := preload("res://scripts/cls_editor.gd")
+const ItemDbEditor := preload("res://scripts/item_db_editor.gd")
 const MapEditor := preload("res://scripts/map_editor.gd")
 
 const EDITORS: Array[Dictionary] = [
@@ -28,6 +29,7 @@ const EDITORS: Array[Dictionary] = [
 	{"name": "ジョブ・性別 (phi.jb)", "scene": "jb"},
 	{"name": "ペット (phi.pt)", "scene": "pt"},
 	{"name": "プログラム (phi.cls)", "scene": "cls"},
+	{"name": "アイテム・魔法DB (交換・マージ)", "scene": "itemdb"},
 ]
 
 var _project: WorldProject
@@ -274,6 +276,8 @@ func _on_editor_selected(idx: int) -> void:
 				ed = PtEditor.new()
 			"cls":
 				ed = ClsEditor.new()
+			"itemdb":
+				ed = ItemDbEditor.new()
 			"map":
 				ed = MapEditor.new()
 				ed.connect("coord_picked", _on_coord_picked)

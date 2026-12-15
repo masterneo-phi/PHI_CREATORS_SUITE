@@ -171,7 +171,9 @@ func _read_map_size() -> Vector2i:
 			var sx := all.lines[0].size() / 2
 			var sy := 0
 			for i in all.line_count():
-				if all.line_text(i).begins_with(":T "):
+				# 格子の後ろのレコード行 (:T surface / :E 境界通行) で格子は終わる
+				if all.line_text(i).begins_with(":T ") \
+						or all.line_text(i).begins_with(":E "):
 					break
 				sy += 1
 			if sx > 0 and sy > 0:

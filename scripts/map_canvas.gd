@@ -10,6 +10,7 @@ signal coord_picked(x: int, y: int)
 signal pick_cancelled
 signal offset_changed
 signal history_changed
+signal edge_picked(kind: int)
 
 var dd: PhiDd:
 	set(value):
@@ -37,11 +38,15 @@ var switch_points: Array = []
 var switch_targets: Array = []
 ## 選択中エリアの強調表示 (-1 = なし)
 var highlight_area := -1
-var mode := "terrain" ## terrain / fill / surface / area / object / height
+var mode := "terrain" ## terrain / fill / surface / area / object / height / edge
 var pen_code := 0xFC
 var pen_roof := false
 var pen_height := 1 ## 高さペンの段数 (1/2/3/-1、0 = 消去)
 var pen_area := 0
+var show_edges := true ## 境界通行 (:E) の表示
+var pen_edge_kind := PhiDd.EDGE_CLIFF ## 境界ペンの種類 (9=一方通行、0=消去)
+var _hover_edge := {} ## {x, y, axis, fwd} 持ち主マスと通れる向き
+var _last_paint_pos := Vector2.ZERO
 var cell_px := 16
 var offset := Vector2.ZERO ## 左上に表示するマス (小数可)
 var selected_object := -1
@@ -64,7 +69,7 @@ var _settle_timer: Timer
 
 var _hover := Vector2i(-1, -1)
 ## Undo/Redo (第14段): 1ストローク = 押してから離すまでの変更を
-## キー (d:x:y / f:x:y / t:x:y / o:idx) ごとの旧値→新値で記録する
+## キー (d:x:y / f:x:y / t:x:y / o:idx / e:x:y:axis) ごとの旧値→新値で記録する
 var _undo_stack: Array[Dictionary] = []
 var _redo_stack: Array[Dictionary] = []
 var _stroke: Dictionary = {}
@@ -80,6 +85,14 @@ const CHIP_BYTE_TO_INDEX := {
 	0x6F: [5], 0x40: [6], 0x23: [7], 0x48: [8], 0x49: [9],
 	0x3D: [10], 0x5B: [11], 0x7B: [12], 0x7C: [13], 0x78: [14],
 	0x25: [15], 0x2F: [16], 0x3E: [17], 0x3F: [31], 0x73: [0],
+}
+## 境界の種類ごとの線の色 (一方通行は崖色+矢印)
+const EDGE_COLORS := {
+	PhiDd.EDGE_CLIFF: Color(0.90, 0.48, 0.16),
+	PhiDd.EDGE_FENCE: Color(0.35, 0.85, 0.40),
+	PhiDd.EDGE_MONSTER: Color(0.72, 0.42, 1.0),
+	PhiDd.EDGE_INTELLIGENT: Color(1.0, 0.28, 0.28),
+	PhiDd.EDGE_ASTRAL: Color(0.30, 0.90, 0.95),
 }
 const FALLBACK_COLORS := {
 	0x00: Color(0.24, 0.22, 0.19), 0x10: Color(0.30, 0.45, 0.20),
@@ -471,6 +484,8 @@ func _draw_overlays(vr: Rect2i, font: Font) -> void:
 	var y0 := vr.position.y
 	var x1 := vr.end.x - 1
 	var y1 := vr.end.y - 1
+	if show_edges:
+		_draw_edges(x0, x1, y0, y1)
 	if show_objects and od != null:
 		for i in od.records.size():
 			var rec := od.records[i]
@@ -520,6 +535,103 @@ func _draw_overlays(vr: Rect2i, font: Font) -> void:
 		else:
 			draw_rect(_cell_rect(_hover.x, _hover.y), Color(1, 1, 1, 0.85),
 					false, 1.5)
+
+
+## 境界通行の線。持ち主マスの東辺・南辺へ種類の色で引く。
+## 一方通行は通れる向きへ矢印を付ける。境界ペン中はホバー中の
+## 辺を白く太く重ねて、どこへ引かれるか分かるようにする。
+func _draw_edges(x0: int, x1: int, y0: int, y1: int) -> void:
+	var w := maxf(2.0, cell_px / 7.0)
+	for cy in range(maxi(0, y0 - 1), mini(dd.size_y - 1, y1) + 1):
+		for cx in range(maxi(0, x0 - 1), mini(dd.size_x - 1, x1) + 1):
+			for axis in [PhiDd.EDGE_AXIS_EAST, PhiDd.EDGE_AXIS_SOUTH]:
+				var code := dd.edge_at(cx, cy, axis)
+				if code == PhiDd.EDGE_NONE:
+					continue
+				var seg := _edge_segment(cx, cy, axis)
+				draw_line(seg[0], seg[1], Color(0, 0, 0, 0.75), w + 2.0)
+				draw_line(seg[0], seg[1],
+						EDGE_COLORS.get(code & PhiDd.EDGE_KIND_MASK,
+								Color.WHITE), w)
+				if code & PhiDd.EDGE_ONEWAY_MASK:
+					_draw_oneway_arrow(cx, cy, axis, code)
+	if mode == "edge" and not _hover_edge.is_empty():
+		var seg2 := _edge_segment(int(_hover_edge["x"]),
+				int(_hover_edge["y"]), int(_hover_edge["axis"]))
+		draw_line(seg2[0], seg2[1], Color(1, 1, 1, 0.95), w + 1.5)
+
+
+## 持ち主マスの辺の画面上の線分 [始点, 終点]。
+func _edge_segment(cx: int, cy: int, axis: int) -> Array[Vector2]:
+	var r := _cell_rect(cx, cy)
+	if axis == PhiDd.EDGE_AXIS_EAST:
+		return [Vector2(r.end.x, r.position.y), Vector2(r.end.x, r.end.y)]
+	return [Vector2(r.position.x, r.end.y), Vector2(r.end.x, r.end.y)]
+
+
+func _draw_oneway_arrow(cx: int, cy: int, axis: int, code: int) -> void:
+	var seg := _edge_segment(cx, cy, axis)
+	var mid := (seg[0] + seg[1]) * 0.5
+	var dir := Vector2.ZERO
+	if axis == PhiDd.EDGE_AXIS_EAST:
+		dir = Vector2.RIGHT if code & PhiDd.EDGE_ONEWAY_FWD else Vector2.LEFT
+	else:
+		dir = Vector2.DOWN if code & PhiDd.EDGE_ONEWAY_FWD else Vector2.UP
+	var side := Vector2(-dir.y, dir.x)
+	var a := maxf(4.0, cell_px * 0.30)
+	var pts := PackedVector2Array([mid + dir * a,
+			mid - dir * a * 0.6 + side * a * 0.7,
+			mid - dir * a * 0.6 - side * a * 0.7])
+	draw_colored_polygon(pts, Color(1.0, 0.85, 0.25, 0.98))
+	draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[0]]),
+			Color(0, 0, 0, 0.8), 1.5)
+
+
+## マウス位置に一番近いマスの辺を境界として返す。
+## {x, y, axis, fwd}: 持ち主マス・軸・クリックしたマスから
+## その辺の外へ抜ける向きが +軸 (東/南) かどうか。
+## 一方通行はこの向きにだけ通れる形で置かれる。範囲外は {}。
+func edge_at_pos(p: Vector2) -> Dictionary:
+	var fx := p.x / cell_px + offset.x
+	var fy := p.y / cell_px + offset.y
+	var c := Vector2i(floori(fx), floori(fy))
+	if c.x < 0 or c.y < 0 or c.x >= dd.size_x or c.y >= dd.size_y:
+		return {}
+	var lx := fx - c.x
+	var ly := fy - c.y
+	# [辺までの距離, 持ち主x, 持ち主y, 軸, fwd]
+	var cand: Array = [
+		[lx, c.x - 1, c.y, PhiDd.EDGE_AXIS_EAST, false],
+		[1.0 - lx, c.x, c.y, PhiDd.EDGE_AXIS_EAST, true],
+		[ly, c.x, c.y - 1, PhiDd.EDGE_AXIS_SOUTH, false],
+		[1.0 - ly, c.x, c.y, PhiDd.EDGE_AXIS_SOUTH, true],
+	]
+	cand.sort_custom(func(a: Array, b: Array) -> bool:
+		return float(a[0]) < float(b[0]))
+	var best: Array = cand[0]
+	var ox := int(best[1])
+	var oy := int(best[2])
+	if ox < 0 or oy < 0 or ox >= dd.size_x or oy >= dd.size_y:
+		return {}
+	return {"x": ox, "y": oy, "axis": int(best[3]), "fwd": bool(best[4])}
+
+
+## 境界ペンを1点へ適用する (ドラッグ中は補間して呼ばれる)。
+func _apply_edge_pos(p: Vector2) -> void:
+	var e := edge_at_pos(p)
+	if e.is_empty():
+		return
+	var code := PhiDd.EDGE_NONE
+	if pen_edge_kind == PhiDd.EDGE_PEN_ONEWAY:
+		code = PhiDd.EDGE_CLIFF | (PhiDd.EDGE_ONEWAY_FWD if bool(e["fwd"]) \
+				else PhiDd.EDGE_ONEWAY_BACK)
+	elif pen_edge_kind != PhiDd.EDGE_NONE:
+		code = pen_edge_kind
+	_record("e:%d:%d:%d" % [int(e["x"]), int(e["y"]), int(e["axis"])],
+			dd.edge_at(int(e["x"]), int(e["y"]), int(e["axis"])))
+	dd.set_edge(int(e["x"]), int(e["y"]), int(e["axis"]), code)
+	painted.emit()
+	queue_redraw()
 
 
 ## 座標マーカー (出現位置=赤い菱形、スイッチ=水色の四角)。
@@ -617,13 +729,21 @@ func _gui_input(event: InputEvent) -> void:
 			_pan_start = mb.position
 			_offset_start = offset
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
-			_pick(cell_at_pos(mb.position))
+			if mode == "edge":
+				_pick_edge(mb.position)
+			else:
+				_pick(cell_at_pos(mb.position))
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
 				grab_focus()
 				_begin_stroke()
-				_apply(cell_at_pos(mb.position))
-				_painting = mode in ["terrain", "area", "surface", "height"]
+				_last_paint_pos = mb.position
+				if mode == "edge":
+					_apply_edge_pos(mb.position)
+				else:
+					_apply(cell_at_pos(mb.position))
+				_painting = mode in ["terrain", "area", "surface",
+						"height", "edge"]
 			else:
 				_painting = false
 				_drag_obj = -1
@@ -643,7 +763,20 @@ func _gui_input(event: InputEvent) -> void:
 			_hover = c
 			hover_changed.emit(c.x, c.y)
 			queue_redraw()
-		if _painting:
+		if mode == "edge":
+			var he := edge_at_pos(mm.position)
+			if he != _hover_edge:
+				_hover_edge = he
+				queue_redraw()
+		if _painting and mode == "edge":
+			# 速いドラッグでも辺が途切れないよう補間して塗る
+			var dist := _last_paint_pos.distance_to(mm.position)
+			var steps := maxi(1, ceili(dist / maxf(2.0, cell_px / 3.0)))
+			for i in range(1, steps + 1):
+				_apply_edge_pos(_last_paint_pos.lerp(mm.position,
+						float(i) / steps))
+			_last_paint_pos = mm.position
+		elif _painting:
 			_apply(c)
 		elif _drag_obj >= 0:
 			_move_drag_obj(c)
@@ -659,6 +792,23 @@ func _pick(c: Vector2i) -> void:
 	else:
 		pen_code = dd.code_at(c.x, c.y)
 		pen_roof = dd.roof_at(c.x, c.y)
+	painted.emit()
+	queue_redraw()
+
+
+## 境界の右クリック吸い取り (一方通行は種類だけ拾う)。
+func _pick_edge(p: Vector2) -> void:
+	var e := edge_at_pos(p)
+	if e.is_empty():
+		return
+	var code := dd.edge_at(int(e["x"]), int(e["y"]), int(e["axis"]))
+	if code == PhiDd.EDGE_NONE:
+		pen_edge_kind = PhiDd.EDGE_NONE
+	elif code & PhiDd.EDGE_ONEWAY_MASK:
+		pen_edge_kind = PhiDd.EDGE_PEN_ONEWAY
+	else:
+		pen_edge_kind = code & PhiDd.EDGE_KIND_MASK
+	edge_picked.emit(pen_edge_kind)
 	painted.emit()
 	queue_redraw()
 
@@ -813,6 +963,8 @@ func _read_key(key: String) -> Variant:
 		"o":
 			var f: Dictionary = od.records[int(p[1])]["fields"]
 			return [int(f["x"]), int(f["y"])]
+		"e":
+			return dd.edge_at(int(p[1]), int(p[2]), int(p[3]))
 	return null
 
 
@@ -846,6 +998,8 @@ func _apply_key(key: String, value: Variant) -> void:
 			rec["fields"]["x"] = int(v2[0])
 			rec["fields"]["y"] = int(v2[1])
 			od.touch(rec)
+		"e":
+			dd.set_edge(int(p[1]), int(p[2]), int(p[3]), int(value))
 
 
 func can_undo() -> bool:

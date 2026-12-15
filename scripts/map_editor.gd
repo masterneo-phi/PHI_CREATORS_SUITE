@@ -22,6 +22,7 @@ var _cell_label: Label
 var _sheet_ob: OptionButton
 var _chip_dir := ""
 var _tool_buttons := {}
+var _edge_buttons := {}
 var _zoom_ob: OptionButton
 var _zoom2x_check: CheckBox
 var _undo_btn: Button
@@ -33,6 +34,15 @@ const ZOOM_SIZES: Array[int] = [8, 12, 16, 24, 32, 48]
 const TOOLS: Array = [
 	["terrain", "地形ペン"], ["fill", "塗りつぶし"], ["surface", "見た目(:T)"],
 	["area", "エリアペン"], ["object", "オブジェクト"], ["height", "高さペン"],
+	["edge", "境界ペン"],
+]
+## 境界ペンの種類ボタン [選択値, 表示] (0 = 消去、9 = 一方通行)
+const EDGE_PENS: Array = [
+	[PhiDd.EDGE_CLIFF, "崖"], [PhiDd.EDGE_FENCE, "柵"],
+	[PhiDd.EDGE_PEN_ONEWAY, "一方通行"],
+	[PhiDd.EDGE_MONSTER, "対モン"],
+	[PhiDd.EDGE_INTELLIGENT, "対知的"],
+	[PhiDd.EDGE_ASTRAL, "アスト外"], [PhiDd.EDGE_NONE, "消去"],
 ]
 ## 高さペンの段数ボタン [段数, 表示] (0 = 消去)
 const HEIGHT_PENS: Array = [
@@ -132,6 +142,34 @@ func _build_editor_ui() -> void:
 		hgrid.add_child(hb)
 		if hv == 1:
 			hb.button_pressed = true
+	var el2 := Label.new()
+	el2.text = "■ 境界通行 (:E)"
+	el2.tooltip_text = HelpTexts.EDGE_NOTE
+	el2.clip_text = true
+	el2.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	left.add_child(el2)
+	var egrid := GridContainer.new()
+	egrid.columns = 3
+	left.add_child(egrid)
+	var egroup := ButtonGroup.new()
+	for ep in EDGE_PENS:
+		var eb := Button.new()
+		eb.text = String(ep[1])
+		eb.tooltip_text = HelpTexts.EDGE_NOTE
+		eb.toggle_mode = true
+		eb.button_group = egroup
+		eb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		eb.clip_text = true
+		eb.add_theme_font_size_override("font_size", AppTheme.rel(eb, 19))
+		var ev := int(ep[0])
+		eb.pressed.connect(func() -> void:
+			_canvas.pen_edge_kind = ev
+			_set_tool("edge")
+			(_tool_buttons["edge"] as Button).button_pressed = true)
+		egrid.add_child(eb)
+		_edge_buttons[ev] = eb
+		if ev == PhiDd.EDGE_CLIFF:
+			eb.button_pressed = true
 	_zoom_ob = OptionButton.new()
 	for z in ZOOM_SIZES:
 		_zoom_ob.add_item("%d px" % z)
@@ -188,6 +226,13 @@ func _build_editor_ui() -> void:
 		_canvas.show_switches = on
 		_canvas.queue_redraw())
 	left.add_child(swt_check)
+	var edge_check := CheckBox.new()
+	edge_check.text = "境界を表示"
+	edge_check.button_pressed = true
+	edge_check.toggled.connect(func(on: bool) -> void:
+		_canvas.show_edges = on
+		_canvas.queue_redraw())
+	left.add_child(edge_check)
 	var pl := Label.new()
 	pl.text = "■ 地形パレット"
 	pl.tooltip_text = "右クリックでマップから吸い取り"
@@ -253,6 +298,9 @@ func _build_editor_ui() -> void:
 	_canvas.offset_changed.connect(_sync_scrollbars)
 	_canvas.resized.connect(_update_scrollbars)
 	_canvas.history_changed.connect(_sync_history_buttons)
+	_canvas.edge_picked.connect(func(kind: int) -> void:
+		if _edge_buttons.has(kind):
+			(_edge_buttons[kind] as Button).button_pressed = true)
 	_sync_history_buttons()
 	row1.add_child(_canvas)
 	_vsb = VScrollBar.new()
@@ -605,6 +653,12 @@ func _refresh_status(x: int = -1, y: int = -1) -> void:
 		s += " 高さ +%d段" % h
 	elif h < 0:
 		s += " 高さ −1段 (窪地)"
+	for axis in [PhiDd.EDGE_AXIS_EAST, PhiDd.EDGE_AXIS_SOUTH]:
+		var ecode := dd.edge_at(x, y, axis)
+		if ecode != PhiDd.EDGE_NONE:
+			s += "\n%s境界: %s" % [
+					"東" if axis == PhiDd.EDGE_AXIS_EAST else "南",
+					PhiDd.edge_label(ecode, axis)]
 	if _project.fd != null:
 		var ac := _project.fd.code_at(x, y)
 		s += "\nエリア %02x" % ac
