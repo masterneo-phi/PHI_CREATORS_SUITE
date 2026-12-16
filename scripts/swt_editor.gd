@@ -11,6 +11,7 @@ var _list: ItemList
 var _detail: VBoxContainer
 var _indices: Array[int] = []
 var _current := -1 ## records の番号
+var _warn_label: Label ## 動作71 の組み合わせ警告 (編集に追随させる)
 
 
 func setup(project: WorldProject) -> void:
@@ -402,6 +403,14 @@ func _show_detail(rec_idx: int) -> void:
 				+ " (コメント・空行・終端・未知行・不完全な行を含む)。"
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_detail.add_child(l)
+	# 組み合わせ警告 (保存は止めない)。フォーム編集・原文編集の
+	# たびに文面を更新するので、常に置いておく。
+	_warn_label = Label.new()
+	_warn_label.modulate = Color(1.0, 0.65, 0.45)
+	_warn_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_warn_label.text = PhiSwt.dd71_warning(rec)
+	_warn_label.visible = _warn_label.text != ""
+	_detail.add_child(_warn_label)
 	# 原文の行 (手書き編集)。全行に表示し、種別変換を含め
 	# 入力文字列そのものを保存対象にする。
 	var original_line := PhiSwt.build_line(rec)
@@ -409,6 +418,9 @@ func _show_detail(rec_idx: int) -> void:
 		original_line = _swt.raw_lines.line_text(rec_idx)
 	_line_row("原文の行", original_line, func(t: String) -> void:
 		_swt.set_record_text(rec_idx, t)
+		if _warn_label != null and is_instance_valid(_warn_label):
+			_warn_label.text = PhiSwt.dd71_warning(rec)
+			_warn_label.visible = _warn_label.text != ""
 		_list.set_item_text(_indices.find(rec_idx),
 				_summary(rec_idx, rec)))
 
@@ -492,6 +504,8 @@ func _show_s(rec: Dictionary, f: Dictionary) -> void:
 		notes.append(HelpTexts.TIME_NOTE)
 	if int(f["cc"]) == 25:
 		notes.append(HelpTexts.CC25_NOTE)
+	if int(f["dd"]) == 71:
+		notes.append(HelpTexts.TOD_NOTE)
 	for nt in notes:
 		var nl := Label.new()
 		nl.text = nt
@@ -639,6 +653,9 @@ func _kind_option(label: String, names: Dictionary, current: int,
 
 func _commit(rec: Dictionary) -> void:
 	_swt.touch(rec)
+	if _warn_label != null and is_instance_valid(_warn_label):
+		_warn_label.text = PhiSwt.dd71_warning(rec)
+		_warn_label.visible = _warn_label.text != ""
 	var idx := _swt.records.find(rec)
 	if idx >= 0:
 		var li := _indices.find(idx)

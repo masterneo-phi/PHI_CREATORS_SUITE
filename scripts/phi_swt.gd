@@ -56,6 +56,9 @@ const DD_PARAMS := {
 	60: ["q"], 61: ["q"], 62: ["q"],
 	63: ["q"], 64: ["q"], 65: ["q"], 66: ["q"], 67: ["q"], 68: ["q"],
 	69: ["q"], 70: ["q"],
+	# 71=時間帯・マップチップ変更。引用符つき文字列 1 つで、
+	# 中身は tod / chip から始まるコマンド (HelpTexts.TOD_NOTE)。
+	71: ["q"],
 }
 ## DD16 は x の値で中間アトム数が変わるため専用処理する
 
@@ -420,4 +423,40 @@ static func build_line(rec: Dictionary) -> String:
 			if String(f.get("action", "")) != "":
 				out += " " + String(f["action"])
 			return out
+	return ""
+
+
+## 動作71 の引用符文字列をトークン列に分ける (引用符は外す)。
+static func dd71_tokens(act: Array) -> Array:
+	if act.is_empty():
+		return []
+	var s := String(act[0]).strip_edges()
+	if s.length() >= 2 and (s[0] == '"' or s[0] == "'") \
+			and s[s.length() - 1] == s[0]:
+		s = s.substr(1, s.length() - 2)
+	return s.split(" ", false)
+
+
+## 動作71 の組み合わせ警告 (無ければ空文字)。保存は止めず、
+## エディタが警告表示に使う。
+## - 条件91 (実時間) は起動したキャラクターがいないため、
+##   対象 self / area-self は無効。
+## - 対象 world は tod のみ (chip では使えない)。
+static func dd71_warning(rec: Dictionary) -> String:
+	if String(rec.get("kind", "")) != "S":
+		return ""
+	var f: Dictionary = rec.get("fields", {})
+	if int(f.get("dd", 0)) != 71:
+		return ""
+	var tokens := dd71_tokens(Array(f.get("act", [])))
+	if tokens.size() < 2:
+		return ""
+	var cmd := String(tokens[0])
+	var target := String(tokens[1])
+	if cmd == "chip" and target == "world":
+		return "警告: 対象 world は tod のみで、chip では使えません。"
+	if int(f.get("cc", 0)) == 91 and target in ["self", "area-self"]:
+		return "警告: 条件91 (実時間) は起動したキャラクターが" \
+				+ "いないため、対象 %s は無効です。" % target \
+				+ "area / all / world を使ってください。"
 	return ""

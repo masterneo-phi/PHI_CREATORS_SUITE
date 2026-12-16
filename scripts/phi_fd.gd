@@ -2,8 +2,12 @@ class_name PhiFd
 extends RefCounted
 ## phi.fd (エリア) のモデル。FORMAT_SPEC §3。
 ## 格子は2桁16進の生エリアコード。未編集マスは原文2文字を保持。
-## 格子の後ろのディレクティブ (:E/:S/:M/:F/:T/.) は行ミラーで保持し、
-## :E はエリア定義として分解する (名前欄の幅も保持)。
+## 格子の後ろのディレクティブ (:E/:S/:M/:F/:T/:D/.) は行ミラーで保持し、
+## :E はエリア定義、:D は時間帯モードとして分解する (名前欄の幅も保持)。
+## :D 行 (PHIDM_NEO 拡張): `:D * on` / `:D NN on|off|morning|day|
+## evening|night` / `:D NN night z03 day` (クエスト条件。全体変数
+## x03 も可)。未指定は OFF (従来通り) で、個別指定が * に優先する。
+## 解釈できない :D 値 (将来拡張) は rest のまま保持し壊さない。
 
 var size_x := 0
 var size_y := 0
@@ -23,6 +27,17 @@ const FLAG_NAMES := {
 	"A": "攻撃禁止", "D": "エリア魔法禁止", "X": "ddx許可",
 	"C": "チャージ禁止", "O": "Remote Get禁止", "P": "Remote Put禁止",
 	"7": "7x7表示禁止",
+}
+
+## :D 行の時間帯モード。固定スケジュールは朝06-09/昼09-16/
+## 夕16-19/夜19-翌06 (サーバ側の規定)。
+const TOD_MODES: Array[String] = ["on", "off", "morning", "day",
+		"evening", "night"]
+const TOD_FIXED_MODES: Array[String] = ["morning", "day", "evening",
+		"night"]
+const TOD_MODE_LABELS := {
+	"on": "時間帯ON", "off": "時間帯OFF", "morning": "常朝",
+	"day": "常昼", "evening": "常夕", "night": "常夜",
 }
 
 
@@ -103,7 +118,7 @@ static func _hex1(c: int) -> int:
 static func _parse_directive(line: String) -> Dictionary:
 	if line == ".":
 		return {"kind": "term", "fields": {}, "modified": false}
-	if line.length() >= 2 and line[0] == ":" and line[1] in "ESMFT":
+	if line.length() >= 2 and line[0] == ":" and line[1] in "ESMFTD":
 		var letter := line[1]
 		if letter == "E":
 			var rest := line.substr(2).lstrip(" ")
@@ -133,9 +148,54 @@ static func _parse_directive(line: String) -> Dictionary:
 			return {"kind": "E", "fields": {"code": code,
 					"floor": floor_s, "name": name, "flags": flags,
 					"name_width": width}, "modified": false}
+		if letter == "D":
+			return _parse_tod(line)
 		return {"kind": letter, "fields": {"rest": line.substr(2)},
 				"modified": false}
 	return {"kind": "raw", "fields": {}, "modified": false}
+
+
+## :D 行の分解。書式に合わないもの (将来拡張の未知値を含む) は
+## fields.unknown=true + rest 原文で保持し、再生成でも壊さない。
+static func _parse_tod(line: String) -> Dictionary:
+	var parts := line.substr(2).strip_edges().split(" ", false)
+	var unknown := {"kind": "D", "fields": {"rest": line.substr(2),
+			"unknown": true}, "modified": false}
+	if parts.size() != 2 and parts.size() != 4:
+		return unknown
+	var target := String(parts[0])
+	var mode := String(parts[1])
+	if target != "*" and not _is_area_code(target):
+		return unknown
+	if mode not in TOD_MODES:
+		return unknown
+	var cond_var := ""
+	var cond_mode := ""
+	if parts.size() == 4:
+		cond_var = String(parts[2])
+		cond_mode = String(parts[3])
+		if not _is_quest_var(cond_var) or cond_mode not in TOD_MODES:
+			return unknown
+	return {"kind": "D", "fields": {"target": target, "mode": mode,
+			"cond_var": cond_var, "cond_mode": cond_mode},
+			"modified": false}
+
+
+static func _is_area_code(s: String) -> bool:
+	if s.length() < 2 or s.length() > 3:
+		return false
+	for ch in s:
+		if ch not in "0123456789abcdefABCDEF":
+			return false
+	return true
+
+
+## クエスト条件の変数名 (保存変数 z03 / 全体変数 x03 の形)。
+static func _is_quest_var(s: String) -> bool:
+	if s.length() != 3 or s[0] not in "zx":
+		return false
+	return s[1] in "0123456789abcdefABCDEF" \
+			and s[2] in "0123456789abcdefABCDEF"
 
 
 static func build_directive(rec: Dictionary) -> String:
@@ -157,6 +217,15 @@ static func build_directive(rec: Dictionary) -> String:
 					padded, String(f["flags"])]
 		"S", "M", "F", "T":
 			return ":" + String(rec["kind"]) + String(f["rest"])
+		"D":
+			if bool(f.get("unknown", false)):
+				return ":D" + String(f["rest"])
+			var out := ":D %s %s" % [String(f["target"]),
+					String(f["mode"])]
+			if String(f.get("cond_var", "")) != "":
+				out += " %s %s" % [String(f["cond_var"]),
+						String(f["cond_mode"])]
+			return out
 	return ""
 
 
@@ -194,6 +263,106 @@ func find_e(code: int) -> int:
 				and String(records[i]["fields"]["code"]).to_lower() == hex:
 			return i
 	return -1
+
+
+## :D レコードを対象 ("*" かエリアコード文字列) で探す (無ければ -1)。
+## 未知形式の :D 行も、先頭トークンが対象と合えばその行を指す。
+func find_d(target: String) -> int:
+	for i in records.size():
+		if String(records[i]["kind"]) != "D":
+			continue
+		var f: Dictionary = records[i]["fields"]
+		if bool(f.get("unknown", false)):
+			var parts := String(f["rest"]).strip_edges().split(" ", false)
+			if not parts.is_empty() \
+					and _tod_target_matches(String(parts[0]), target):
+				return i
+		elif _tod_target_matches(String(f["target"]), target):
+			return i
+	return -1
+
+
+static func _tod_target_matches(a: String, b: String) -> bool:
+	if a == "*" or b == "*":
+		return a == b
+	if _is_area_code(a) and _is_area_code(b):
+		return a.hex_to_int() == b.hex_to_int()
+	return a == b
+
+
+## エリアコードの実効時間帯。個別指定が * に優先し、どちらも
+## 無ければ mode="" (未指定 = OFF・従来通り)。
+## 戻り値: {mode, cond_var, cond_mode, source: "area"|"star"|"none",
+## unknown: bool}
+func tod_for_code(code: int) -> Dictionary:
+	var hex := ("%0" + str(cell_width) + "x") % code
+	var di := find_d(hex)
+	var source := "area"
+	if di < 0:
+		di = find_d("*")
+		source = "star"
+	if di < 0:
+		return {"mode": "", "cond_var": "", "cond_mode": "",
+				"source": "none", "unknown": false}
+	var f: Dictionary = records[di]["fields"]
+	if bool(f.get("unknown", false)):
+		return {"mode": "", "cond_var": "", "cond_mode": "",
+				"source": source, "unknown": true}
+	return {"mode": String(f["mode"]),
+			"cond_var": String(f.get("cond_var", "")),
+			"cond_mode": String(f.get("cond_mode", "")),
+			"source": source, "unknown": false}
+
+
+## 時間帯モードを設定する。mode="" で :D 行を削除する。
+## cond_var が空ならクエスト条件なし。追加は終端 "." の前へ入れる。
+func set_tod(target: String, mode: String, cond_var: String = "",
+		cond_mode: String = "") -> void:
+	var di := find_d(target)
+	if mode == "":
+		if di >= 0:
+			struct_dirty = true
+			records.remove_at(di)
+			raw_lines.lines.remove_at(di)
+			raw_lines.eols.remove_at(di)
+			raw_lines.dirty.remove_at(di)
+		return
+	if cond_var == "":
+		cond_mode = ""
+	var fields := {"target": target, "mode": mode,
+			"cond_var": cond_var, "cond_mode": cond_mode}
+	if di >= 0:
+		records[di]["fields"] = fields
+		touch(records[di])
+		return
+	struct_dirty = true
+	var rec := {"kind": "D", "fields": fields, "modified": true}
+	var at := records.size()
+	if at > 0 and String(records[at - 1]["kind"]) == "term":
+		at -= 1 # 終端 "." の前へ入れる
+	records.insert(at, rec)
+	raw_lines.lines.insert(at, PackedByteArray())
+	raw_lines.eols.insert(at, "\n".to_utf8_buffer())
+	raw_lines.dirty.insert(at, false)
+
+
+## エリア一覧などに出す短い時間帯表示 (未指定なら空文字)。
+func tod_label(code: int) -> String:
+	var t := tod_for_code(code)
+	if bool(t["unknown"]):
+		return "時間帯:未知"
+	if String(t["mode"]) == "":
+		return ""
+	var s := String(TOD_MODE_LABELS.get(String(t["mode"]), String(t["mode"])))
+	if String(t["cond_var"]) != "":
+		const SHORT := {"morning": "朝", "day": "昼", "evening": "夕",
+				"night": "夜", "on": "ON", "off": "OFF"}
+		s += "→%sで%s" % [String(t["cond_var"]),
+				String(SHORT.get(String(t["cond_mode"]),
+						String(t["cond_mode"])))]
+	if String(t["source"]) == "star":
+		s += "(*)"
+	return s
 
 
 func is_dirty() -> bool:

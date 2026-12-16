@@ -17,6 +17,9 @@ var _area_list: ItemList
 var _roof_check: CheckBox
 var _e_detail: VBoxContainer
 var _e_flag_boxes: Array[CheckBox] = []
+var _tod_star_check: CheckBox
+var _tod_star_note: Label
+var _selected_area := -1
 var _obj_detail: VBoxContainer
 var _cell_label: Label
 var _sheet_ob: OptionButton
@@ -257,6 +260,21 @@ func _build_editor_ui() -> void:
 	add_area.text = "エリア定義 (:E) を追加"
 	add_area.pressed.connect(_add_area)
 	left.add_child(add_area)
+	_tod_star_check = CheckBox.new()
+	_tod_star_check.text = "全エリア時間帯ON (:D * on)"
+	_tod_star_check.tooltip_text = HelpTexts.TOD_FD_NOTE
+	_tod_star_check.toggled.connect(func(on: bool) -> void:
+		if _project.fd == null:
+			return
+		_project.fd.set_tod("*", "on" if on else "")
+		_refresh_areas()
+		if _selected_area >= 0:
+			_show_e(_selected_area))
+	left.add_child(_tod_star_check)
+	_tod_star_note = Label.new()
+	_tod_star_note.modulate = Color(0.75, 0.75, 0.75)
+	_tod_star_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	left.add_child(_tod_star_note)
 	var el := Label.new()
 	el.text = "■ エリア定義 (:E)"
 	el.add_theme_color_override("font_color", AppTheme.GOLD)
@@ -447,15 +465,48 @@ func _refresh_areas() -> void:
 		var name := "(未定義)"
 		if ei >= 0:
 			name = String(_project.fd.records[ei]["fields"]["name"])
-		_area_list.add_item("%02x %s" % [code, name])
+		var text := "%02x %s" % [code, name]
+		var tod := _project.fd.tod_label(code)
+		if tod != "":
+			text += " [%s]" % tod
+		_area_list.add_item(text)
 		_area_list.set_item_metadata(_area_list.item_count - 1, code)
+		if code == _selected_area:
+			_area_list.select(_area_list.item_count - 1)
+	_refresh_tod_star()
+
+
+## 全エリア一括ON (:D * on) のチェックと注記を現状に合わせる。
+func _refresh_tod_star() -> void:
+	if _tod_star_check == null or _project.fd == null:
+		return
+	var fd := _project.fd
+	var di := fd.find_d("*")
+	var is_on := false
+	var note := ""
+	if di >= 0:
+		var f: Dictionary = fd.records[di]["fields"]
+		if not bool(f.get("unknown", false)) \
+				and String(f["mode"]) == "on" \
+				and String(f.get("cond_var", "")) == "":
+			is_on = true
+		else:
+			var line := PhiFd.build_directive(fd.records[di])
+			if not bool(fd.records[di].get("modified", false)):
+				line = fd.raw_lines.line_text(di)
+			note = "現在の :D * 行: %s (チェック操作で置き換わります)" % line
+	_tod_star_check.set_pressed_no_signal(is_on)
+	_tod_star_note.text = note
+	_tod_star_note.visible = note != ""
 
 
 func _on_area_selected(idx: int) -> void:
 	var code := int(_area_list.get_item_metadata(idx))
-	_canvas.pen_area = code
-	_canvas.highlight_area = code
-	_canvas.queue_redraw()
+	_selected_area = code
+	if _canvas != null:
+		_canvas.pen_area = code
+		_canvas.highlight_area = code
+		_canvas.queue_redraw()
 	_show_e(code)
 
 
@@ -496,6 +547,7 @@ func _show_e(code: int) -> void:
 		var l := Label.new()
 		l.text = "エリア %02x の :E 定義がありません" % code
 		_e_detail.add_child(l)
+		_show_tod(code)
 		return
 	var rec := fd.records[ei]
 	var f: Dictionary = rec["fields"]
@@ -538,6 +590,135 @@ func _show_e(code: int) -> void:
 	var ml := Label.new()
 	ml.text = "チップセット (:S): %s" % (mapset if mapset != "" else "(なし)")
 	_e_detail.add_child(ml)
+	_show_tod(code)
+
+
+## 時間帯 (:D) の編集部。エリア定義 (:E) の下に出す。
+const TOD_UI_MODES: Array = [
+	["", "未指定 (従来通り・OFF)"],
+	["on", "ON (固定スケジュール)"],
+	["off", "OFF (明示)"],
+	["morning", "常に朝"], ["day", "常に昼"],
+	["evening", "常に夕"], ["night", "常に夜"],
+]
+const TOD_UI_COND_MODES: Array = [
+	["morning", "朝"], ["day", "昼"], ["evening", "夕"], ["night", "夜"],
+]
+
+
+func _show_tod(code: int) -> void:
+	var fd := _project.fd
+	var hex := ("%0" + str(fd.cell_width) + "x") % code
+	var title := Label.new()
+	title.text = "■ 時間帯 (:D)"
+	title.add_theme_color_override("font_color", AppTheme.GOLD)
+	title.tooltip_text = HelpTexts.TOD_FD_NOTE
+	_e_detail.add_child(title)
+	var di := fd.find_d(hex)
+	var cur_mode := ""
+	var cur_var := ""
+	var cur_cond := "day"
+	var unknown := false
+	if di >= 0:
+		var f: Dictionary = fd.records[di]["fields"]
+		if bool(f.get("unknown", false)):
+			unknown = true
+			var line := fd.raw_lines.line_text(di)
+			if bool(fd.records[di].get("modified", false)):
+				line = PhiFd.build_directive(fd.records[di])
+			var ul := Label.new()
+			ul.text = "未知の :D 行があります (原文のまま保持): %s" % line
+			ul.modulate = Color(1.0, 0.85, 0.6)
+			ul.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_e_detail.add_child(ul)
+		else:
+			cur_mode = String(f["mode"])
+			cur_var = String(f.get("cond_var", ""))
+			if String(f.get("cond_mode", "")) in PhiFd.TOD_FIXED_MODES:
+				cur_cond = String(f["cond_mode"])
+	elif fd.find_d("*") >= 0:
+		var sl := Label.new()
+		sl.text = "個別指定なし。全エリア一括 (:D *) が効きます"
+		sl.modulate = Color(0.75, 0.75, 0.75)
+		sl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_e_detail.add_child(sl)
+	var mode_ob := OptionButton.new()
+	mode_ob.tooltip_text = HelpTexts.TOD_FD_NOTE
+	var modes: Array = TOD_UI_MODES.duplicate()
+	if unknown:
+		modes.push_front(["__unknown__", "未知の指定 (原文保持)"])
+		cur_mode = "__unknown__"
+	for m in modes:
+		mode_ob.add_item(String(m[1]))
+		mode_ob.set_item_metadata(mode_ob.item_count - 1, String(m[0]))
+		if String(m[0]) == cur_mode:
+			mode_ob.select(mode_ob.item_count - 1)
+	_e_detail.add_child(mode_ob)
+	var quest_check := CheckBox.new()
+	quest_check.text = "クエスト条件つき (変数が立てば切替)"
+	quest_check.tooltip_text = HelpTexts.TOD_FD_NOTE
+	quest_check.button_pressed = cur_var != ""
+	_e_detail.add_child(quest_check)
+	var qrow := HBoxContainer.new()
+	_e_detail.add_child(qrow)
+	var var_edit := LineEdit.new()
+	var_edit.text = cur_var
+	var_edit.placeholder_text = "z03 / x03"
+	var_edit.custom_minimum_size = Vector2(90, 0)
+	qrow.add_child(var_edit)
+	var cond_ob := OptionButton.new()
+	for m in TOD_UI_COND_MODES:
+		cond_ob.add_item(String(m[1]) + "になる")
+		cond_ob.set_item_metadata(cond_ob.item_count - 1, String(m[0]))
+		if String(m[0]) == cur_cond:
+			cond_ob.select(cond_ob.item_count - 1)
+	qrow.add_child(cond_ob)
+	var hint := Label.new()
+	hint.modulate = Color(0.75, 0.75, 0.75)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_e_detail.add_child(hint)
+	var apply := func() -> void:
+		var mode := String(mode_ob.get_item_metadata(mode_ob.selected))
+		if mode == "__unknown__":
+			return # 原文保持のまま触らない
+		if mode == "":
+			fd.set_tod(hex, "")
+		elif quest_check.button_pressed \
+				and mode in PhiFd.TOD_FIXED_MODES \
+				and PhiFd._is_quest_var(var_edit.text.strip_edges()):
+			fd.set_tod(hex, mode, var_edit.text.strip_edges(),
+					String(cond_ob.get_item_metadata(cond_ob.selected)))
+		else:
+			fd.set_tod(hex, mode)
+		_refresh_areas()
+	var sync_enabled := func() -> void:
+		var mode := String(mode_ob.get_item_metadata(mode_ob.selected))
+		var fixed := mode in PhiFd.TOD_FIXED_MODES
+		quest_check.disabled = not fixed
+		var_edit.editable = fixed and quest_check.button_pressed
+		cond_ob.disabled = not (fixed and quest_check.button_pressed)
+		if quest_check.button_pressed and fixed \
+				and not PhiFd._is_quest_var(var_edit.text.strip_edges()):
+			hint.text = "変数名を z03 / x03 の形で入力してください" \
+					+ " (入るまでクエスト条件は保存されません)"
+		elif mode == "on":
+			hint.text = "朝06-09時 / 昼09-16時 / 夕16-19時 / 夜19-翌06時"
+		else:
+			hint.text = ""
+	mode_ob.item_selected.connect(func(_i: int) -> void:
+		apply.call()
+		sync_enabled.call())
+	quest_check.toggled.connect(func(on: bool) -> void:
+		if on and not PhiFd._is_quest_var(var_edit.text.strip_edges()):
+			var_edit.text = "z03" # 見える形の初期値 (書き換え前提)
+		apply.call()
+		sync_enabled.call())
+	var_edit.text_changed.connect(func(_t: String) -> void:
+		apply.call()
+		sync_enabled.call())
+	cond_ob.item_selected.connect(func(_i: int) -> void:
+		apply.call())
+	sync_enabled.call()
 
 
 func _e_field(label: String, value: String, on_change: Callable) -> void:
