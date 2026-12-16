@@ -35,6 +35,16 @@ PHIDM (PHI) の世界データを制作するための統合開発環境です�
 - マップサイズはサーバのコンパイル設定 (phi_dm.cnf の MAX_X/MAX_Y) に
   依存します。新規マップは正方形のみ、最大 1000×1000 です。
 
+## 同梱サーバ
+
+配布 zip の `server/` には PHIDM NEO v2.7.0 Uni のサーババイナリ
+(Mac arm64 / Windows x64、128・256・512 サイズ別) が入っています。
+時間帯 (`phi.fd` の `:D`・スイッチ動作71) や境界通行 (`:E`)・
+幻影ビューなど、PCS で編集できる新機能をそのままローカルで
+試せます。既定で No Skill・月別ログ (splitlog) 動作です
+(`phi.opt` の `noskill=0` / `splitlog=0` で変更可)。
+使い方は zip 内の `server/README.txt` を見てください。
+
 ## 動作環境
 
 Godot 4.7 製です。Releases から macOS / Windows 版を入手できます。
