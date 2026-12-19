@@ -114,6 +114,9 @@ const U_DEFS: Array[Dictionary] = [
 		"label": "7x7 回転マップを画面中央に", "help": "回転マップでのキャラ位置を PSP 互換 (中央) にする"},
 	{"key": "only_55", "kind": "flag", "on": "7X", "default": "off",
 		"label": "マップサイズを 5x5 に制限", "help": "クライアントの表示を 5x5 のみに制限する"},
+	{"key": "new_map", "kind": "flag", "on": "NM", "default": "off",
+		"label": "新マップ (21x15) を許可 (NM)",
+		"help": "対応クライアント (NeoPHI v1.0.0 以降) の新マップ表示 (視界21x15・中央7x7固定・出た軸だけ1マス追従、北固定専用) をこの世界で許可する。NM の無い世界では 11x11 へ自動で落ちる。視界が広くなる分、見えすぎが困る世界では指定しない (PHIDM NEO v2.8.0 拡張)"},
 ]
 
 ## 数字つきコード (コード+1桁)。min/max/default はサーバ既定

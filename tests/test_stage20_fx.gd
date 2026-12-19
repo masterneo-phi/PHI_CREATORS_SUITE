@@ -5,7 +5,8 @@ extends SceneTree
 ## - :A チェーン本文タイプ z (tail_kind 3) の認識と往復
 ## - FX 行を含む phi.swt の無編集保存がバイト同一、編集保存では
 ##   意図した行だけが変わる
-## - 71 は予約番号として未登録 (AI 取り込み検証で弾かれる)
+## - 71 は時間帯・マップチップ変更として登録済み (第29段で実装。
+##   当初は予約番号だった)
 ## - 作例ライブラリの伏せで FX の表示文字列が残らない
 
 var _checks := 0
@@ -50,11 +51,11 @@ func _run() -> void:
 		_check(HelpTexts.DD_NAMES.has(dd), "dd %d has a name" % dd)
 		var v := SwtAi.validate_lines(line, Vector2i(1000, 1000))
 		_check((v["ok"] as Array).size() == 1, "dd %d validates" % dd)
-	# --- 71 は予約: 名前が無く、検証で弾かれる ---
-	_check(not HelpTexts.DD_NAMES.has(71), "dd 71 stays reserved")
+	# --- 71 は登録済み: 名前があり、検証を通る ---
+	_check(HelpTexts.DD_NAMES.has(71), "dd 71 registered (tod/chip)")
 	var v71 := SwtAi.validate_lines(
-			":S 010 010 06 00 0000 010 010 71 \"1500\"", Vector2i(1000, 1000))
-	_check((v71["ok"] as Array).is_empty(), "dd 71 rejected by validate")
+			":S 010 010 06 00 0000 010 010 71 \"tod self night\"", Vector2i(1000, 1000))
+	_check((v71["ok"] as Array).size() == 1, "dd 71 validates")
 	# --- 未知の動作 (99) は従来どおり tail_raw で往復する ---
 	var unk := _parse_one(":S 010 010 06 00 0000 010 010 99 \"何か\"")
 	_check(String(unk.get("kind", "")) == "S"
