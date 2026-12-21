@@ -44,7 +44,7 @@ PHIDM (PHI) の世界データを制作するための統合開発環境です�
 
 ## 同梱サーバ
 
-配布 zip の `server/` には PHIDM NEO v2.8.0 Uni のサーババイナリ
+配布 zip の `server/` には PHIDM NEO v2.8.1 Uni のサーババイナリ
 (Mac arm64 用 `phi_dm` / Windows x64 用 `phi_dm.exe`) が入っています。
 世界サイズは phi.dd から自動判定され、上限は 1024×1024 です。
 サイズ別のバイナリを選ぶ必要はありません。
