@@ -60,5 +60,31 @@ func _run() -> void:
 	f["gname"] = "no_such_gra"
 	editor.call("_update_preview", f)
 	check(sheet.texture == null, "無いグラはプレビューが空になる")
+	# 新規追加の既定向きは固定南面 F (dir=6)。方角指定 S (dir=2) だと
+	# 回転表示でグラ行が選び直され家具シートが別物になる (2026-12-21)。
+	var before_count: int = project.od.records.size()
+	editor.call("_add")
+	await process_frame
+	check(project.od.records.size() == before_count + 1, "追加で1件増える")
+	var nf: Dictionary = project.od.records[before_count]["fields"]
+	check(int(nf["dir"]) == 6, "新規オブジェの既定向きは固定南面 F (dir=6)")
+	check(PhiOd.DIR_CHARS[int(nf["dir"])] == "F", "既定向きは phi.od に F で書かれる")
+	var labels: Array = editor.get("DIR_LABELS")
+	check(String(labels[int(nf["dir"])]) == "固定 南面", "向きラベルが固定南面")
+	# 固定指定でもプレビューは dir%4 で南面フレーム (S と同じ行) を出す
+	nf["gname"] = "elb_p02"
+	editor.call("_update_preview", nf)
+	await process_frame
+	var fixed_tex: Texture2D = frame.texture
+	var flabel: Label = editor.get("_frame_label")
+	check(fixed_tex != null, "固定南面でも向きフレームが表示される")
+	check(flabel.text == "向き: 固定 南面", "プレビューラベルが固定南面")
+	nf["dir"] = 2
+	editor.call("_update_preview", nf)
+	await process_frame
+	check(frame.texture != null and \
+			frame.texture.get_image().get_data() == \
+			fixed_tex.get_image().get_data(),
+			"固定南面 F のフレームは方角指定 S と同じ南面行")
 	print("checks: %d, failures: %d" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)

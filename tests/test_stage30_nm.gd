@@ -83,8 +83,8 @@ func _initialize() -> void:
 	_check(not cb.button_pressed, "NM off shown after refresh")
 
 	# --- バージョン表記 ---
-	_check(CreatorsVersion.VERSION == "0.9.2",
-			"version 0.9.2: " + CreatorsVersion.VERSION)
+	_check(CreatorsVersion.VERSION == "0.9.3",
+			"version 0.9.3: " + CreatorsVersion.VERSION)
 
 	print("test_stage30_nm: ", _checks, " checks, ", _failures, " failures")
 	quit(1 if _failures > 0 else 0)

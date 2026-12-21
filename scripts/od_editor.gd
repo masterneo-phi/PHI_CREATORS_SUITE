@@ -96,8 +96,13 @@ func _record_index(item_idx: int) -> int:
 
 
 func _add() -> void:
+	# 既定向きは固定南面 F (dir=6)。方角指定 N/E/S/W (dir 0〜3) は
+	# 回転表示で見る向きに応じてグラ行が選び直され、家具シート
+	# (行ごとに別物) では別のグラに見えてしまう (2026-12-21 実害:
+	# Murder Club・CUBE の配置オブジェが向きで変わる)。配置オブジェは
+	# 固定指定 B/R/F/L (dir 4〜7) が原則。
 	var rec := {"kind": "O", "fields": {"x": 1, "y": 1, "gname": "NewObj",
-			"dir": 2, "trace": false, "debu": false, "board": false,
+			"dir": 6, "trace": false, "debu": false, "board": false,
 			"push": false, "name": "", "id": ""}, "modified": true}
 	_od.add_record(rec)
 	_refresh()
